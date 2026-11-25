@@ -142,7 +142,7 @@ def test_voice_config_rules(monkeypatch):
 def test_session_config_holds_the_speech_models_that_the_worker_reads(tmp_path):
     base = DiscussionAgent(ScriptedReader([]), FakeLLM(), load_source=lambda url: {"url": url, "error": "offline"})
     c = local(create_app(SessionStore({"discussion": base}, save_dir=tmp_path), None))
-    assert set(c.get("/v1/models").json()) == {"gemini"}
+    assert set(c.get("/v1/models").json()) == {"gemini", "capabilities"}
     cfg = {"stt_engine": "parakeet", "tts_engine": "kokoro", "tts_voice": "hf_alpha", "tts_lang": "hi"}
     s = c.post("/v1/sessions", json={"topic": "Bench", "config": cfg}).json()
     assert s["config"] == cfg and c.get(f"/v1/sessions/{s['id']}").json()["config"] == cfg

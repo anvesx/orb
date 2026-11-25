@@ -11,7 +11,7 @@ POST /v1/sessions/{id}/turns      {"text", "channel"?, "replace_last"?}
 POST /v1/sessions/{id}/notes      {"text", "channel"?, "replace_last"?} -> {"read", "decision"}: a note for another writer
 POST /v1/sessions/{id}/replies    {"text", "channel"?, "interrupted"?} -> {"check", "state"}: what that writer said
 GET  /v1/sessions/{id}/instructions                         -> {"instructions"}: the system prompt for Gemini Live
-GET  /v1/models                                             -> {"gemini": {available, models, voices, ...}}
+GET  /v1/models                                             -> {"gemini": {available, models, voices, ...}, "capabilities": {locate, sketch}}
 POST /v1/voice/token              {"session_id"}            -> {"url", "token", "room", "identity"}
 GET  /v1/voice/status                                       -> {"url", "dev", "local", "livekit", "worker"} or null
 GET  /health
@@ -38,6 +38,7 @@ from orb_core import telemetry
 from orb_core.agent import (CHANNELS, MAX_SOURCE_CHARS, MAX_SOURCE_NAME, MAX_SOURCES, SOURCE_KINDS, Event, InputError,
                             ReplyWriter, SessionStore, check_session_id)
 from orb_agent import ground
+from orb_agent.providers import CAPABILITIES, pick
 from orb_agent.access import AccessMiddleware, check_key
 from orb_agent.bench import make_router
 from orb_agent.voice import VoiceChannel, VoiceConfig, listening, livekit_answers
@@ -100,7 +101,8 @@ class ReplyIn(BaseModel):
 def create_app(store: SessionStore, voice: VoiceConfig | None = None, *, speech_url: str | None = None,
                self_url: str = "http://127.0.0.1:8100", share_key: str | None = None, probe=None,
                worker_port: int | None = None, livekit_probe=None, gemini_available=None,
-               gemini_only: bool = False, vision: tuple[ground.Locate, ground.Confirm] | None = None) -> FastAPI:
+               gemini_only: bool = False, vision: tuple[ground.Locate, ground.Confirm] | None = None,
+               capabilities: dict[str, str | None] | None = None) -> FastAPI:
     """With `speech_url`, the bench API (bench.py) is on too. `share_key` lets a remote request in (access.py). The
     voice arguments go to `VoiceChannel` (voice.py)."""
     app = FastAPI(title="orb agent", docs_url=None, redoc_url=None)
@@ -184,7 +186,7 @@ def create_app(store: SessionStore, voice: VoiceConfig | None = None, *, speech_
 
     @app.get("/v1/models")
     async def models():
-        return {"gemini": channel.models()}
+        return {"gemini": channel.models(), "capabilities": {c: (capabilities or {}).get(c) for c in CAPABILITIES}}
 
     @app.put("/v1/sessions/{sid}/config")
     async def set_config(sid: str, body: SessionConfig):
@@ -283,12 +285,14 @@ def build() -> FastAPI:
     root = config.repo_root()
     store = SessionStore({"discussion": DiscussionAgent(make_reader())}, save_dir=root / "data" / "sessions")
     port = int(os.environ.get("ORB_AGENT_PORT", "8100"))
+    models = {c: pick(c) for c in CAPABILITIES}
     return create_app(store, VoiceConfig.from_env(),
                       speech_url=os.environ.get("ORB_SPEECH_URL", "http://127.0.0.1:8200"),
                       self_url=f"http://127.0.0.1:{port}", share_key=os.environ.get("ORB_SHARE_KEY"),
                       probe=listening, worker_port=int(os.environ.get("ORB_VOICE_PORT", "8081")),
                       livekit_probe=livekit_answers, gemini_only=os.environ.get("ORB_GEMINI_ONLY") == "1",
-                      vision=ground.gemini_model())
+                      vision=ground.locator(models["locate"]),
+                      capabilities={c: m.name if m else None for c, m in models.items()})
 
 
 def main():
