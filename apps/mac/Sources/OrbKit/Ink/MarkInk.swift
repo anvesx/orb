@@ -16,7 +16,7 @@ public enum MarkInk {
         case .underline:
             rects.map { r in
                 pen(Centreline.line(from: CGPoint(x: r.minX - 2, y: r.minY - 2),
-                                    to: CGPoint(x: r.maxX + 2, y: r.minY - 2), &rng))
+                                    to: CGPoint(x: r.maxX + 2, y: r.minY - 2), side: -1, &rng))
             }
         case .box: [pen(Centreline.box(around: all.insetBy(dx: -6, dy: -4), &rng))]
         case .circle: [pen(Centreline.loop(around: all, &rng))]
@@ -30,7 +30,8 @@ public enum MarkInk {
     }
 
     /// A flat-ended highlighter band whose top rises 1 pt and bottom sags 2 pt at the middle. Two of them, offset,
-    /// make the edges look dragged.
+    /// make the edges look dragged; each is light enough that where they overlap the ink is the brush's alpha, so
+    /// the words under it stay readable.
     static func band(over line: CGRect, share: CGFloat, lift: CGFloat, id: PartID, ground: Ground) -> InkPiece {
         let height = Brush.highlighterHeight(forLine: line.height) * share
         let (left, right, middle) = (line.minX - 3, line.maxX + 3, line.midY + lift)
@@ -44,6 +45,6 @@ public enum MarkInk {
         outline.addLines(between: edge(height / 2, 1) + edge(-height / 2, -2).reversed())
         outline.closeSubpath()
         return InkPiece(part: id, outline: outline, centreline: centreline, brush: .highlighter,
-                        colour: .highlighter(on: ground), layer: .under, reveal: .wipe(width: right - left), glow: nil)
+                        colour: .highlighter(on: ground).halved, layer: .under, reveal: .wipe(width: right - left), glow: nil)
     }
 }

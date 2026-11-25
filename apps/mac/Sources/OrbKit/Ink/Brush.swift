@@ -56,4 +56,11 @@ public struct InkColour: Equatable, Sendable {
     public static func highlighter(on ground: Ground) -> InkColour {
         InkColour(hex: ground == .light ? 0xFFE066 : 0xFFD84D, alpha: Brush.highlighter.alpha(on: ground))
     }
+
+    /// The alpha that, laid down twice, comes out at this colour's alpha.
+    var halved: InkColour {
+        var colour = self
+        colour.alpha = 1 - (1 - alpha).squareRoot()
+        return colour
+    }
 }

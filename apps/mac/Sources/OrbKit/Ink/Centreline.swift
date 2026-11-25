@@ -10,20 +10,24 @@ enum Centreline {
         var head: [CGPoint]  // barb, tip, barb
     }
 
-    /// A line as a hand draws it: bowed once, ends a little off along the line, often stopping late.
-    static func line(from a: CGPoint, to b: CGPoint, overshoot: CGFloat = 4, _ rng: inout Seeded) -> [CGPoint] {
+    /// A line as a hand draws it: bowed once, ends a little off along the line, often stopping late. `side` fixes
+    /// which way it bows (+1 to the left of a → b), so an underline can sag away from the words instead of into them.
+    static func line(from a: CGPoint, to b: CGPoint, overshoot: CGFloat = 4, side: CGFloat? = nil,
+                     _ rng: inout Seeded) -> [CGPoint] {
         let d = (b - a).unit
         let start = a + d * rng.next(1)
         let end = b + d * (rng.next(1) + rng.unit() * overshoot)
-        return bowed(from: start, to: end, damping: (b - a).length, &rng)
+        return bowed(from: start, to: end, damping: (b - a).length, side: side, &rng)
     }
 
     /// A sine hump to one side, peaking at the middle. Short segments bow less, so small marks do not look broken.
     /// `damping` is the length the caller asked for, before its ends were jittered.
-    static func bowed(from a: CGPoint, to b: CGPoint, damping: CGFloat? = nil, _ rng: inout Seeded) -> [CGPoint] {
+    static func bowed(from a: CGPoint, to b: CGPoint, damping: CGFloat? = nil, side: CGFloat? = nil,
+                      _ rng: inout Seeded) -> [CGPoint] {
         let length = (b - a).length
         let asked = damping ?? length
-        var amount = min(max(length * 0.03, 1.5), 6) * rng.between(0.6, 1) * rng.side()
+        let randomSide = rng.side()
+        var amount = min(max(length * 0.03, 1.5), 6) * rng.between(0.6, 1) * (side ?? randomSide)
         if asked < 12 { amount = 0 } else if asked < 40 { amount *= 0.5 }
         let normal = (b - a).unit.perpendicular
         let count = max(1, Int((length / spacing).rounded(.up)))
@@ -34,9 +38,13 @@ enum Centreline {
     }
 
     /// A loop of 1.06 turns from the upper left, wobbling a little, drifting out so its end passes outside its start.
+    /// Each loop is a little rounder or flatter and tilted its own way; a wide target gets at most 12 pt of extra
+    /// width, so a loop round a long line does not run off into the margins.
     static func loop(around rect: CGRect, _ rng: inout Seeded) -> [CGPoint] {
         let centre = CGPoint(x: rect.midX, y: rect.midY)
-        let (rx, ry) = (rect.width / 2 * 1.15 + 8, rect.height / 2 * 1.15 + 8)
+        let rx = (rect.width / 2 + min(rect.width / 2 * 0.15, 12) + 8) * rng.between(0.97, 1.04)
+        let ry = (rect.height / 2 * 1.15 + 8) * rng.between(0.97, 1.06)
+        let tilt = rng.next(0.07) * min(1, 2 * ry / rx)
         let start = rng.between(.pi / 2, .pi)
         let sweep = 1.06 * 2 * CGFloat.pi
         let (phase2, phase3) = (rng.between(0, 2 * .pi), rng.between(0, 2 * .pi))
@@ -47,7 +55,7 @@ enum Centreline {
             let angle = start + sweep * t
             let wobble = 1 + 0.018 * sin(2 * angle + phase2) + 0.012 * sin(3 * angle + phase3)
             let r = wobble * (1 + 0.02 * t)
-            return CGPoint(x: centre.x + rx * r * cos(angle), y: centre.y + ry * r * sin(angle))
+            return centre + CGPoint(x: rx * r * cos(angle), y: ry * r * sin(angle)).rotated(by: tilt)
         }
     }
 

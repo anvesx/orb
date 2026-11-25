@@ -62,11 +62,21 @@ import Testing
         #expect(p.pieces[0].outline.boundingBoxOfPath.height > p.pieces[1].outline.boundingBoxOfPath.height)
     }
 
-    @Test func aMarkerIsLighterOnADarkGround() {
-        let light = plan(.marker, [word], ground: .light).pieces[0].colour
-        let dark = plan(.marker, [word], ground: .dark).pieces[0].colour
-        #expect(light == InkColour(hex: 0xFFE066, alpha: 0.34))
-        #expect(dark == InkColour(hex: 0xFFD84D, alpha: 0.26))
+    @Test func aMarkersTwoBandsComposeToTheBrushAlphaLighterOnADarkGround() {
+        for (ground, hex, alpha) in [(Ground.light, UInt32(0xFFE066), 0.34), (.dark, 0xFFD84D, 0.26)] {
+            let bands = plan(.marker, [word], ground: ground).pieces.map(\.colour)
+            let expected = InkColour(hex: hex)
+            #expect(bands.allSatisfy { ($0.red, $0.green, $0.blue) == (expected.red, expected.green, expected.blue) })
+            let through = bands.reduce(1.0) { $0 * (1 - $1.alpha) }
+            #expect(abs(1 - through - alpha) < 1e-9)
+        }
+    }
+
+    @Test func anUnderlineSagsAwayFromItsWords() {
+        for n in 0..<20 {
+            let line = plan(.underline, [word], id: "m\(n)").pieces[0].centreline
+            #expect(line.allSatisfy { $0.y <= word.minY - 2 + 1e-9 })
+        }
     }
 
     @Test func theSameIdDrawsTheSameMarkAndAnotherIdDoesNot() {
