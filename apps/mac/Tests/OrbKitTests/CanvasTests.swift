@@ -104,12 +104,112 @@ struct FakeGrounder: Grounder {
         s = Canvas.reduce(s, .add(mark("b"), opID: "o2", at: t0))
         s = Canvas.reduce(s, .add(mark("a2"), opID: "o1", at: t0))
         #expect(s.annotations.map(\.id) == ["a", "b"] && s.focus?.id == "b")
-        #expect(Canvas.reduce(s, .remove("b")).focus?.id == "a")
+        #expect(Canvas.reduce(s, .erase(["b"])).focus?.id == "a")
     }
 
-    @Test func talkingOrClearingWipesTheCanvas() {
+    @Test func talkingOrTheCallEndingWipesTheMarks() {
         let s = Canvas.reduce(CanvasState(), .add(mark("a"), opID: "o1", at: t0))
-        #expect(Canvas.reduce(s, .youSpoke).annotations.isEmpty && Canvas.reduce(s, .clear).expires == nil)
+        #expect(Canvas.reduce(s, .youSpoke).annotations.isEmpty && Canvas.reduce(s, .callEnded).expires == nil)
+    }
+
+    // MARK: - Cards
+
+    static let spec = DiagramSpec(layout: .row,
+                                  nodes: [.init(id: "req", label: "Request"), .init(id: "cache", label: "Cache"),
+                                          .init(id: "db", label: "Database", shape: .drum)],
+                                  edges: [.init(from: "req", to: "cache"), .init(from: "cache", to: "db")],
+                                  beats: [.init(reveals: ["req"]), .init(reveals: ["cache", "req>cache"]),
+                                          .init(reveals: ["db", "cache>db"])])
+
+    func card(_ id: String, display: UInt32 = 1) -> Annotation {
+        Annotation(id: id, kind: .card(.pending(title: "Read path", about: "a cached read",
+                                                cues: ["a request comes in", "the cache answers", "misses go on"])),
+                   anchor: .screen(displayID: display, rects: [CGRect(x: 100, y: 100, width: 360, height: 240)], frameID: 1))
+    }
+
+    func cardIn(_ s: CanvasState, _ id: String) -> Card? {
+        guard case .card(let c) = s.annotations.first(where: { $0.id == id })?.kind else { return nil }
+        return c
+    }
+
+    @Test func aCardOutlivesTalkingAndTheMarkTimers() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(mark("a"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .youSpoke)
+        #expect(s.annotations.map(\.id) == ["c1"] && s.expires == nil)
+        s = Canvas.reduce(s, .add(mark("b"), opID: "o3", at: t0))
+        s = Canvas.reduce(s, .tick(t0 + 60))
+        #expect(s.annotations.map(\.id) == ["c1"])
+        #expect(Canvas.reduce(s, .callEnded).annotations.isEmpty && Canvas.reduce(s, .callEnded).history.isEmpty)
+    }
+
+    @Test func theNextCardOnADisplayReplacesItsCardAndUndoBringsItBack() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(card("c2", display: 2), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .add(card("c3"), opID: "o3", at: t0))
+        #expect(s.annotations.map(\.id) == ["c2", "c3"])
+        #expect(s.history.last?.what == "explain c3")
+        s = Canvas.reduce(s, .undo(at: t0))
+        #expect(Set(s.annotations.map(\.id)) == ["c1", "c2"])
+    }
+
+    @Test func theSpecArrivingFillsTheBeatsAndRevealOnlyMovesForward() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .revise("c1", spec: Self.spec))
+        let c = cardIn(s, "c1")
+        #expect(c?.spec == Self.spec && c?.beats.map(\.cue) == ["a request comes in", "the cache answers", "misses go on"])
+        #expect(c?.beats.map(\.reveals) == [["req"], ["cache", "req>cache"], ["db", "cache>db"]])
+        #expect(s.history.map(\.what) == ["explain c1"])  // the writer finishing is not an edit to undo
+        s = Canvas.reduce(s, .reveal("c1", upTo: 2))
+        s = Canvas.reduce(s, .reveal("c1", upTo: 1))
+        #expect(cardIn(s, "c1")?.revealed == 2)
+    }
+
+    @Test func aRevisionSwapsTheDiagramShowsItWholeAndUndoes() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .revise("c1", spec: Self.spec))
+        s = Canvas.reduce(s, .reveal("c1", upTo: 1))
+        var cdn = Self.spec
+        cdn.nodes.insert(.init(id: "cdn", label: "CDN"), at: 1)
+        cdn.beats[0].reveals.append("cdn")
+        s = Canvas.reduce(s, .revise("c1", spec: cdn))
+        #expect(cardIn(s, "c1")?.spec == cdn && cardIn(s, "c1")?.revealed == 3)
+        #expect(s.history.last?.what == "revise c1")
+        s = Canvas.reduce(s, .undo(at: t0))
+        #expect(cardIn(s, "c1")?.spec == Self.spec && cardIn(s, "c1")?.revealed == 1)
+        #expect(Canvas.reduce(s, .revise("nope", spec: cdn)) == s)
+    }
+
+    @Test func eraseTakesIdsTheLastOrAllAndUndoRestoresThem() {
+        var s = Canvas.reduce(CanvasState(), .add(mark("m1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(card("c1"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .add(mark("m2"), opID: "o3", at: t0))
+        #expect(s.ids(["last"]) == ["m2"] && s.ids(["all"]) == ["m1", "c1", "m2"] && s.ids(["c1", "zz"]) == ["c1"])
+        s = Canvas.reduce(s, .erase(["last"]))
+        #expect(s.annotations.map(\.id) == ["m1", "c1"] && s.history.last?.what == "erase m2")
+        s = Canvas.reduce(s, .erase(["all"]))
+        #expect(s.annotations.isEmpty && s.expires == nil && s.history.last?.what == "erase all")
+        s = Canvas.reduce(s, .undo(at: t0 + 1))
+        #expect(s.annotations.map(\.id) == ["m1", "c1"] && s.expires == t0 + 1 + Canvas.unspoken)
+        s = Canvas.reduce(s, .undo(at: t0 + 1))
+        #expect(s.annotations.map(\.id) == ["m1", "c1", "m2"])
+        #expect(Canvas.reduce(s, .erase(["zz"])) == s)
+    }
+
+    @Test func undoSkipsWhatIsAlreadyGoneAndStopsWhenNothingIsLeft() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(mark("m1"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .youSpoke)  // m1 went by itself: undoing its add changes nothing
+        #expect(s.undoable?.what == "explain c1")
+        s = Canvas.reduce(s, .undo(at: t0))
+        #expect(s.annotations.isEmpty && s.history.isEmpty && s.undoable == nil)
+        #expect(Canvas.reduce(s, .undo(at: t0)) == s)
+    }
+
+    @Test func historyKeepsTheNewestTwenty() {
+        var s = CanvasState()
+        for k in 0..<25 { s = Canvas.reduce(s, .add(mark("m\(k)"), opID: "o\(k)", at: t0)) }
+        #expect(s.history.count == Canvas.historyLimit && s.history.first?.what == "mark m5")
     }
 }
 

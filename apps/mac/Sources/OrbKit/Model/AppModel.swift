@@ -139,7 +139,7 @@ public final class AppModel {
         case .disconnect:
             ["call", "tail", "join", "idle"].forEach(cancel)
             youSpeaking = false
-            draw(.clear)
+            draw(.callEnded)
             sharing = false
             Task { [screen] in
                 await screen?.feed(nil)
@@ -272,9 +272,9 @@ public final class AppModel {
         switch op.op {
         case .erase:
             guard let id = op.id else { return CanvasAnswer.failed("Erase needs an id, or \"all\".").json }
-            let ids = id == "all" ? canvas.annotations.map(\.id) : canvas.annotations.map(\.id).filter { $0 == id }
+            let ids = canvas.ids([id])
             guard !ids.isEmpty || id == "all" else { return CanvasAnswer.failed("There is no mark \(id) on the screen.").json }
-            draw(id == "all" ? .clear : .remove(id))
+            draw(.erase([id]))
             Telemetry.draw.event("draw.erase", ["ids": .name(ids.joined(separator: ",")), "removed": .int(ids.count)])
             return CanvasAnswer.erased(ids.count).json
         case .explain, .revise, .undo:
