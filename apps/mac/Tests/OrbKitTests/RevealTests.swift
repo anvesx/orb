@@ -26,8 +26,7 @@ import Testing
     }
 
     @Test func erasingUndrawsLastDrawnFirstStaggered() {
-        let plan = MarkInk.plan(.marker, around: [word, word.offsetBy(dx: 0, dy: -22)], id: "m1", ink: ink,
-                                ground: .light)
+        let plan = MarkInk.plan(.marker, around: [word, word.offsetBy(dx: 0, dy: -22)], id: "m1", palette: Contrast.palette(ink, on: 0.95))
         let erase = Timing.erasing(plan)
         #expect(erase.count == 4 && erase.allSatisfy { $0.duration == 0.35 })
         #expect(erase.map(\.start) == [0.12, 0.08, 0.04, 0].map { $0 })
@@ -36,7 +35,7 @@ import Testing
     }
 
     @Test func aPenPieceIsRevealedAlongItsLength() {
-        let piece = MarkInk.plan(.underline, around: [word], id: "m1", ink: ink, ground: .light).pieces[0]
+        let piece = MarkInk.plan(.underline, around: [word], id: "m1", palette: Contrast.palette(ink, on: 0.95)).pieces[0]
         let half = piece.revealed(0.5)
         #expect(half.opacity == 1)
         #expect(half.outline.boundingBoxOfPath.maxX < word.midX + 20)
@@ -46,7 +45,7 @@ import Testing
     }
 
     @Test func aWipeIsCutAtItsLeadingEdge() {
-        let band = MarkInk.plan(.marker, around: [word], id: "m1", ink: ink, ground: .light).pieces[0]
+        let band = MarkInk.plan(.marker, around: [word], id: "m1", palette: Contrast.palette(ink, on: 0.95)).pieces[0]
         let full = band.outline.boundingBoxOfPath
         let shown = band.revealed(0.25).outline.boundingBoxOfPath
         #expect(abs(shown.minX - full.minX) < 1e-6)
@@ -55,7 +54,7 @@ import Testing
     }
 
     @Test func fillsFadeAndPopsAppearAtOnce() {
-        var piece = MarkInk.plan(.box, around: [word], id: "m1", ink: ink, ground: .light).pieces[0]
+        var piece = MarkInk.plan(.box, around: [word], id: "m1", palette: Contrast.palette(ink, on: 0.95)).pieces[0]
         piece.reveal = .fade
         #expect(piece.revealed(0.4).opacity == 0.4 && piece.revealed(0.4).outline == piece.outline)
         piece.reveal = .pop
@@ -63,7 +62,7 @@ import Testing
     }
 
     @Test func aPenMaskCoversTheWidestPointOfTheStroke() {
-        let piece = MarkInk.plan(.circle, around: [word], id: "m1", ink: ink, ground: .light).pieces[0]
+        let piece = MarkInk.plan(.circle, around: [word], id: "m1", palette: Contrast.palette(ink, on: 0.95)).pieces[0]
         #expect(piece.maxWidth > 3.2 * 0.9 && piece.maxWidth <= 3.2 + 1e-9)
     }
 }

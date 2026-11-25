@@ -16,7 +16,6 @@ let scale: CGFloat = 2
 try Fonts.register(at: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .appendingPathComponent("../../Resources/Fonts").standardizedFileURL)
 let speak = InkColour(hex: 0xFF7A59)
-let marks: [Mark] = [.underline, .box, .circle, .marker]
 
 /// A drawing surface at `scale`, y up, in points.
 @MainActor
@@ -76,45 +75,8 @@ struct Sheet {
 
 @MainActor
 func layers(_ mark: Mark, _ rects: [CGRect], id: String, on page: Page) -> InkLayers {
-    let plan = MarkInk.plan(mark, around: rects, id: id, ink: speak, ground: page.ground)
+    let plan = MarkInk.plan(mark, around: rects, id: id, palette: Contrast.palette(speak, on: page.ground == .light ? 0.95 : 0.02))
     return InkLayers(plan, timings: Timing.natural(plan), scale: scale)
-}
-
-/// Three targets per ground: a word, a phrase, and a passage that wraps.
-let targets: [Page.Kind: [[String]]] = [
-    .document: [["microseconds"], ["a short TTL"],
-                ["When the data changes, the entry is invalidated and the", "next read pays the full price once."]],
-    .editor: [["30"], ["try await store.fetch(key)"],
-              ["if let hit = cache[key], hit.expires > .now {", "return hit.data"]],
-    .photo: [["90%"], ["Edge caching"],
-             ["Requests stop at the nearest point of presence", "and only a miss travels to the origin."]],
-]
-
-@MainActor
-func marksSheet() throws {
-    let cell = CGSize(width: 560, height: 290), gap: CGFloat = 18, left: CGFloat = 96, top: CGFloat = 44
-    let kinds = Page.Kind.allCases
-    let sheet = Sheet(CGSize(width: left + CGFloat(kinds.count) * (cell.width + gap),
-                             height: top + CGFloat(marks.count) * (cell.height + gap)))
-    for (column, kind) in kinds.enumerated() {
-        sheet.label(kind.rawValue, at: CGPoint(x: left + CGFloat(column) * (cell.width + gap), y: sheet.size.height - 28),
-                    size: 15, bold: true)
-    }
-    for (row, mark) in marks.enumerated() {
-        let y = sheet.size.height - top - CGFloat(row + 1) * (cell.height + gap) + gap
-        sheet.label(mark.rawValue, at: CGPoint(x: 16, y: y + cell.height - 20), size: 15, bold: true)
-        for (column, kind) in kinds.enumerated() {
-            let origin = CGPoint(x: left + CGFloat(column) * (cell.width + gap), y: y)
-            let page = Page.make(kind, size: cell)
-            sheet.page(page, at: origin)
-            for (n, target) in targets[kind]!.enumerated() {
-                let ink = layers(mark, page.rects(of: target), id: "m-\(kind)-\(mark)-\(n)", on: page)
-                ink.freeze(at: ink.duration + 1)
-                sheet.ink(ink, at: origin, clip: CGRect(origin: .zero, size: cell))
-            }
-        }
-    }
-    try sheet.write("marks.png")
 }
 
 func smallPage(_ text: [String], width: CGFloat = 250, height: CGFloat = 104) -> Page {

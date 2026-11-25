@@ -23,16 +23,6 @@ public enum Brush: Equatable, Sendable {
         }
     }
 
-    public func alpha(on ground: Ground) -> CGFloat {
-        switch self {
-        case .pen, .felt, .hand: 1
-        case .highlighter: ground == .light ? 0.34 : 0.26
-        case .wash: 0.14
-        case .paper: 0.96
-        case .plate: 0.5
-        }
-    }
-
     public static func highlighterHeight(forLine height: CGFloat) -> CGFloat { 0.95 * height }
 }
 
@@ -52,11 +42,6 @@ public struct InkColour: Equatable, Sendable {
     public init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
-    }
-
-    /// No multiply blend reaches other apps' windows from an overlay, so the yellow is chosen for the ground instead.
-    public static func highlighter(on ground: Ground) -> InkColour {
-        InkColour(hex: ground == .light ? 0xFFE066 : 0xFFD84D, alpha: Brush.highlighter.alpha(on: ground))
     }
 
     /// The alpha that, laid down twice, comes out at this colour's alpha.

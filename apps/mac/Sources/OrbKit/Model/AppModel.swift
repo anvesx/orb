@@ -267,32 +267,63 @@ public final class AppModel {
     func answerCanvas(_ payload: String) async -> String {
         guard let screen, settings.screen else { return CanvasAnswer.failed(Self.screenOff).json }
         guard let op = CanvasOp.decode(payload) else { return CanvasAnswer.failed("orb did not understand the op.").json }
+        Telemetry.draw.event("draw.op", ["op": .name(op.op.rawValue), "opId": .name(op.opId),
+                                         "style": .name(op.style?.rawValue ?? op.layout ?? "")])
         switch op.op {
         case .erase:
-            guard op.id == "all" else { return CanvasAnswer.failed("Erasing one mark by id is not available yet.").json }
-            let n = canvas.annotations.count
-            draw(.clear)
-            return CanvasAnswer.erased(n).json
+            guard let id = op.id else { return CanvasAnswer.failed("Erase needs an id, or \"all\".").json }
+            let ids = id == "all" ? canvas.annotations.map(\.id) : canvas.annotations.map(\.id).filter { $0 == id }
+            guard !ids.isEmpty || id == "all" else { return CanvasAnswer.failed("There is no mark \(id) on the screen.").json }
+            draw(id == "all" ? .clear : .remove(id))
+            Telemetry.draw.event("draw.erase", ["ids": .name(ids.joined(separator: ",")), "removed": .int(ids.count)])
+            return CanvasAnswer.erased(ids.count).json
         case .explain, .revise, .undo:
             return CanvasAnswer.failed("Drawing diagrams and undo are not available yet.").json
         case .mark:
-            guard let what = op.target, !what.isEmpty, let kind = op.kind else {
-                return CanvasAnswer.failed("A mark needs a target and its kind.").json
-            }
-            let style = op.style ?? .underline
-            guard let drawn = style.drawn else {
-                return CanvasAnswer.failed("orb can't draw a \(style.rawValue) mark yet. Use underline, box, marker or circle.").json
-            }
-            switch await screen.ground(Target(what, kind: kind)) {
+            return await mark(op, on: screen)
+        }
+    }
+
+    func mark(_ op: CanvasOp, on screen: ScreenService) async -> String {
+        guard let what = op.target, !what.isEmpty, let kind = op.kind else {
+            return CanvasAnswer.failed("A mark needs a target and its kind.").json
+        }
+        let style = op.style ?? .underline
+        let second = style == .connect ? op.to.flatMap { to in op.toKind.map { Target(to, kind: $0) } } : nil
+        if style == .connect, second == nil || second?.what.isEmpty == true {
+            return CanvasAnswer.failed("A connect mark needs a second target, `to`, and its kind.").json
+        }
+        let t0 = Date.now
+        let found = await screen.ground(Target(what, kind: kind))
+        guard case .found(let anchor, let by, let matches, let confidence) = found else {
+            guard case .notFound(let why) = found else { return "{}" }
+            return CanvasAnswer.notFound(second == nil ? why : "The first end, \"\(what)\": \(why)").json
+        }
+        var to: Anchor?
+        if let second {
+            switch await screen.ground(second) {
             case .notFound(let why):
-                return CanvasAnswer.notFound(why).json
-            case .found(let anchor, let by, let matches, let confidence):
-                guard call.phase == .live else { return CanvasAnswer.notFound("The call ended.").json }
-                let mark = Annotation(id: op.opId, kind: .mark(drawn), anchor: anchor, note: op.note ?? "")
-                draw(.add(mark, opID: op.opId, at: .now))
-                return CanvasAnswer.found(id: op.opId, by: by, matches: matches, confidence: confidence).json
+                return CanvasAnswer.notFound("The second end, \"\(second.what)\": \(why)").json
+            case .found(let other, _, _, _):
+                guard other.displayID == anchor.displayID else {
+                    return CanvasAnswer.notFound("\"\(what)\" and \"\(second.what)\" are on different displays.").json
+                }
+                to = other
             }
         }
+        let grounded = Date.now.timeIntervalSince(t0) * 1000
+        guard call.phase == .live else { return CanvasAnswer.notFound("The call ended.").json }
+        let rects = anchor.rects + (to?.rects ?? [])
+        let luma = await screen.luma(around: rects)
+        let note = op.note ?? ""
+        draw(.add(Annotation(id: op.opId, kind: .mark(style, to: to), anchor: anchor, note: note, luma: luma),
+                  opID: op.opId, at: .now))
+        Telemetry.draw.event("draw.mark", [
+            "id": .name(op.opId), "style": .name(style.rawValue), "by": .name(by.rawValue), "rects": .int(rects.count),
+            "ms_ground": .number(grounded), "luma": .number(Double(luma ?? -1)),
+            "ground": .name(luma.map { "\(Contrast.ground($0))" } ?? "unknown"), "note": .words(note),
+        ])
+        return CanvasAnswer.found(id: op.opId, by: by, matches: matches, confidence: confidence).json
     }
 
     func draw(_ event: CanvasEvent) {

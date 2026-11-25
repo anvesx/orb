@@ -146,14 +146,14 @@ struct FakeGrounder: Grounder {
         #expect(CanvasOp.decode(#"{"v":2,"op":"erase","opId":"x","id":"all"}"#)?.op == .erase)
     }
 
-    @Test func everyMarkStyleOfTheVocabularyDecodesAndTheOldFourKeepTheirDrawing() {
+    @Test func everyMarkStyleOfTheVocabularyDecodes() {
         let names = ["underline", "box", "marker", "circle", "strike", "arrow", "connect", "number", "check", "cross",
                      "frame", "spotlight"]
         for name in names {
             let op = CanvasOp.decode(#"{"v":2,"op":"mark","opId":"x","style":""# + name + #""}"#)
             #expect(op?.style?.rawValue == name)
         }
-        #expect(MarkStyle.circle.drawn == .circle && MarkStyle.spotlight.drawn == nil)
+        #expect(names == Mark.allCases.map(\.rawValue))
     }
 }
 

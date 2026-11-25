@@ -1,3 +1,4 @@
+import CoreGraphics
 @preconcurrency import CoreVideo
 import Foundation
 
@@ -13,6 +14,12 @@ public protocol ScreenService: Sendable {
     func feed(_ sink: ScreenSink?) async
     func read() async -> ScreenReading
     func ground(_ target: Target) async -> Grounded
+    /// The mean luma (0 black, 1 white) of the latest frame in an 8 pt ring around `rects`, for the ink's contrast.
+    func luma(around rects: [CGRect]) async -> CGFloat?
+}
+
+extension ScreenService {
+    public func luma(around rects: [CGRect]) async -> CGFloat? { nil }
 }
 
 /// The app's side of `read_screen`.

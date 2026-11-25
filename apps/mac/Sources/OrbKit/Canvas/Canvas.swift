@@ -18,18 +18,25 @@ public enum Anchor: Equatable, Sendable {
 }
 
 public struct Annotation: Equatable, Sendable, Identifiable {
-    public enum Kind: Equatable, Sendable { case mark(Mark) }
+    public enum Kind: Equatable, Sendable {
+        /// `to`: the second target of `connect`.
+        case mark(Mark, to: Anchor? = nil)
+    }
 
     public var id: String
     public var kind: Kind
     public var anchor: Anchor
+    /// Written in ink next to a mark.
     public var note: String
+    /// The mean luma of the screen around the target when it was marked (0 black, 1 white), nil when unknown.
+    public var luma: CGFloat?
 
-    public init(id: String, kind: Kind, anchor: Anchor, note: String = "") {
+    public init(id: String, kind: Kind, anchor: Anchor, note: String = "", luma: CGFloat? = nil) {
         self.id = id
         self.kind = kind
         self.anchor = anchor
         self.note = note
+        self.luma = luma
     }
 }
 

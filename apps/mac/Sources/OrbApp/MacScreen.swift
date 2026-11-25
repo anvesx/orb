@@ -79,6 +79,10 @@ actor MacScreen: ScreenService {
         return result
     }
 
+    func luma(around rects: [CGRect]) async -> CGFloat? {
+        (try? await current())?.luma(around: rects)
+    }
+
     /// The stream's latest frame; before its first one, a single screenshot.
     func current() async throws -> ScreenFrame {
         if let frame = stream.latest { return frame }

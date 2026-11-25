@@ -12,22 +12,22 @@ enum Centreline {
 
     /// A line as a hand draws it: bowed once, ends a little off along the line, often stopping late. `side` fixes
     /// which way it bows (+1 to the left of a → b), so an underline can sag away from the words instead of into them.
-    static func line(from a: CGPoint, to b: CGPoint, overshoot: CGFloat = 4, side: CGFloat? = nil,
+    static func line(from a: CGPoint, to b: CGPoint, overshoot: CGFloat = 4, side: CGFloat? = nil, bow: CGFloat = 1,
                      _ rng: inout Seeded) -> [CGPoint] {
         let d = (b - a).unit
         let start = a + d * rng.next(1)
         let end = b + d * (rng.next(1) + rng.unit() * overshoot)
-        return bowed(from: start, to: end, damping: (b - a).length, side: side, &rng)
+        return bowed(from: start, to: end, damping: (b - a).length, side: side, bow: bow, &rng)
     }
 
     /// A sine hump to one side, peaking at the middle. Short segments bow less, so small marks do not look broken.
     /// `damping` is the length the caller asked for, before its ends were jittered.
-    static func bowed(from a: CGPoint, to b: CGPoint, damping: CGFloat? = nil, side: CGFloat? = nil,
+    static func bowed(from a: CGPoint, to b: CGPoint, damping: CGFloat? = nil, side: CGFloat? = nil, bow: CGFloat = 1,
                       _ rng: inout Seeded) -> [CGPoint] {
         let length = (b - a).length
         let asked = damping ?? length
         let randomSide = rng.side()
-        var amount = min(max(length * 0.03, 1.5), 6) * rng.between(0.6, 1) * (side ?? randomSide)
+        var amount = min(max(length * 0.03, 1.5), 6) * rng.between(0.6, 1) * (side ?? randomSide) * bow
         if asked < 12 { amount = 0 } else if asked < 40 { amount *= 0.5 }
         let normal = (b - a).unit.perpendicular
         let count = max(1, Int((length / spacing).rounded(.up)))
@@ -59,16 +59,16 @@ enum Centreline {
         }
     }
 
-    /// Four bowed edges clockwise from the top left as one path, corners rounded by 2 pt, running on past its start.
-    static func box(around rect: CGRect, _ rng: inout Seeded) -> [CGPoint] {
+    /// Four bowed edges clockwise from the top left as one path, corners rounded, running on past its start. `side`
+    /// +1 bows every edge outward, away from what the box holds.
+    static func box(around rect: CGRect, rounding: CGFloat = 2, side: CGFloat? = nil, _ rng: inout Seeded) -> [CGPoint] {
         let corners = [CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY),
                        CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.minX, y: rect.minY)]
-        let rounding: CGFloat = 2
         var points: [CGPoint] = []
         for i in 0..<4 {
             let (a, b) = (corners[i], corners[(i + 1) % 4])
             let d = (b - a).unit
-            points += bowed(from: a + d * rounding, to: b - d * rounding, &rng)
+            points += bowed(from: a + d * rounding, to: b - d * rounding, side: side, &rng)
             let next = corners[(i + 2) % 4]
             points += corner(at: b, from: b - d * rounding, to: b + (next - b).unit * rounding)
         }
@@ -141,6 +141,22 @@ enum Centreline {
             points += (1...steps).map { a + (b - a) * (CGFloat($0) / CGFloat(steps)) }
         }
         return points
+    }
+
+    /// A rounded rect clockwise from the top left, unwobbled, sampled every 2 pt and closed.
+    static func roundedRect(_ rect: CGRect, radius: CGFloat) -> [CGPoint] {
+        let r = min(radius, rect.width / 2, rect.height / 2)
+        let centres = [CGPoint(x: rect.maxX - r, y: rect.maxY - r), CGPoint(x: rect.maxX - r, y: rect.minY + r),
+                       CGPoint(x: rect.minX + r, y: rect.minY + r), CGPoint(x: rect.minX + r, y: rect.maxY - r)]
+        var corners: [CGPoint] = [CGPoint(x: rect.minX + r, y: rect.maxY)]
+        for (i, c) in centres.enumerated() {
+            let from = CGFloat.pi / 2 - CGFloat(i) * .pi / 2
+            corners += (0...6).map { k in
+                let a = from - CGFloat(k) / 6 * .pi / 2
+                return c + CGPoint(x: cos(a), y: sin(a)) * r
+            }
+        }
+        return densified(corners + [corners[0]])
     }
 
     private static func corner(at c: CGPoint, from a: CGPoint, to b: CGPoint) -> [CGPoint] {

@@ -10,7 +10,7 @@ public struct CanvasOp: Codable, Equatable, Sendable {
     public var opId: String
     public var target: String?
     public var kind: Target.Kind?
-    public var style: MarkStyle?
+    public var style: Mark?
     public var to: String?
     public var toKind: Target.Kind?
     public var note: String?
@@ -29,22 +29,6 @@ public struct CanvasOp: Codable, Equatable, Sendable {
             return nil
         }
         return op
-    }
-}
-
-/// Every style a `mark` op can name (drawing-engine.md section 4.2). `drawn` is the style the current renderer can
-/// draw; the rest decode and are refused until the new ink lands.
-public enum MarkStyle: String, Codable, Sendable {
-    case underline, box, marker, circle, strike, arrow, connect, number, check, cross, frame, spotlight
-
-    public var drawn: Mark? {
-        switch self {
-        case .underline: .underline
-        case .box: .box
-        case .marker: .marker
-        case .circle: .circle
-        default: nil
-        }
     }
 }
 

@@ -237,14 +237,15 @@ Units are points. Backing scale is applied only by the renderer (`contentsScale`
 |---|---|---|---|---|
 | `pen` | 3.2 pt | 1.0 | tapered | marks over the screen, arrows, loops |
 | `felt` | 2.2 pt | 1.0 | tapered, shorter ramps | card node outlines, edges, underline under a title |
-| `highlighter` | 0.95 × line height | 0.34 light ground, 0.26 dark | flat, square | `marker` |
+| `highlighter` | 0.95 × line height | 0.34 light ground, 0.4 dark | flat, square | `marker` |
 | `wash` | fill | 0.14 + 0.08 | soft blob | card `tone` fills, `frame` tint |
 | `paper` | fill | 0.96 | crisp, radius 14 | the card's ground |
 | `plate` | fill | 0.5 | crisp, even-odd hole | `spotlight` |
 
 - **Highlighter.** A band whose top rises 1 pt and bottom sags 2 pt at the middle, drawn twice ±1 pt apart (0.9 and
   0.7 height) so its edges look dragged. No multiply blend: an overlay window cannot blend into other apps' windows, so
-  the colour is chosen against the ground instead (yellow `#FFE066` on light, `#FFD84D` lower alpha on dark).
+  the colour is chosen against the ground instead: yellow `#FFE066` at 0.34 on light, pink `#FF5FA2` at 0.4 on dark
+  (DE-7: any yellow over a dark ground mixes to olive, judged in the gallery at alphas up to 0.55).
 - **Wash.** The node's shape rebuilt with half the bow and a different seed (so ink and wash disagree slightly, as a
   real wash does), two glazes (alpha 0.14, then 0.08 offset 1 pt and rotated 1.5°), and a pooled edge (same hue,
   alpha 0.3, 1.2 pt). Fades in over 0.3 s, starting when its outline is 40 % drawn.

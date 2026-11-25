@@ -56,14 +56,18 @@ final class FakeScreen: ScreenService, @unchecked Sendable {
     var grounded: Grounded = .found(anchor: .screen(displayID: 1, rects: [CGRect(x: 1, y: 2, width: 30, height: 10)], frameID: 3),
                                     by: .text, matches: 1, confidence: nil)
     var asked: [Target] = []
+    var missing: Set<String> = []
+    var around: CGFloat?
 
     func allowed(ask: Bool) async -> Bool { allow }
     func feed(_ sink: ScreenSink?) async { fed.append(sink != nil) }
     func read() async -> ScreenReading { reading }
     func ground(_ target: Target) async -> Grounded {
         asked.append(target)
-        return grounded
+        return missing.contains(target.what) ? .notFound("\"\(target.what)\" is not on the screen.") : grounded
     }
+
+    func luma(around rects: [CGRect]) async -> CGFloat? { around }
 }
 
 @MainActor
@@ -131,14 +135,36 @@ func waitFor(_ ok: () -> Bool) async {
         #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"erase","opId":"a3","id":"all"}"#) == #"{"erased":1}"#)
         for op in [#"{"v":2,"op":"explain","opId":"b1","about":"a","title":"t","beats":["x y","z w"]}"#,
                    #"{"v":2,"op":"revise","opId":"b2","id":"c1","change":"c"}"#, #"{"v":2,"op":"undo","opId":"b3"}"#,
-                   #"{"v":2,"op":"erase","opId":"b4","id":"m1"}"#,
-                   #"{"v":2,"op":"mark","opId":"b5","target":"robot","kind":"visual","style":"spotlight"}"#] {
+                   #"{"v":2,"op":"erase","opId":"b4","id":"m1"}"#] {
             #expect(await transport.served[CanvasOp.method]!(op).contains("\"error\""))
         }
         #expect(await transport.served[CanvasOp.method]!("nonsense").contains("did not understand"))
         m.hangUp()
         await waitFor { screen.fed == [true, false] }
         #expect(m.canvas.annotations.isEmpty && !m.sharing)
+    }
+
+    @Test func everyStyleDrawsAndAConnectGroundsBothEndsOnTheLumaAroundThem() async {
+        let m = model()
+        m.talkDown()
+        await waitFor { m.sharing }
+        screen.around = 0.9
+        let spot = await transport.served[CanvasOp.method]!(#"{"v":2,"op":"mark","opId":"a0","target":"robot","kind":"visual","style":"spotlight"}"#)
+        #expect(spot.contains("\"found\":true") && m.canvas.focus?.kind == .mark(.spotlight))
+        let linked = await transport.served[CanvasOp.method]!(
+            #"{"v":2,"op":"mark","opId":"a1","target":"Price","kind":"text","style":"connect","to":"Total","toKind":"text"}"#)
+        #expect(linked.contains("\"found\":true"))
+        #expect(screen.asked.suffix(2) == [Target("Price", kind: .text), Target("Total", kind: .text)])
+        guard case .found(let anchor, _, _, _) = screen.grounded else { return }
+        #expect(m.canvas.focus?.kind == .mark(.connect, to: anchor) && m.canvas.focus?.luma == 0.9)
+        let loose = await transport.served[CanvasOp.method]!(#"{"v":2,"op":"mark","opId":"a2","target":"Price","kind":"text","style":"connect"}"#)
+        #expect(loose.contains("\"error\"") && loose.contains("second target"))
+        screen.missing = ["Total"]
+        let half = await transport.served[CanvasOp.method]!(
+            #"{"v":2,"op":"mark","opId":"a3","target":"Price","kind":"text","style":"connect","to":"Total","toKind":"text"}"#)
+        #expect(half.contains("\"found\":false") && half.contains("The second end"))
+        #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"erase","opId":"a4","id":"a1"}"#) == #"{"erased":1}"#)
+        #expect(m.canvas.annotations.map(\.id) == ["a0"])
     }
 
     @Test func withTheScreenOffNothingIsSharedAndTheToolsSaySo() async {

@@ -36,6 +36,7 @@ final class Shell {
         KeyboardShortcuts.onKeyUp(for: .talk) { [weak self] in self?.model.talkUp() }
         KeyboardShortcuts.onKeyDown(for: .panel) { [weak self] in self?.island.expanded.toggle() }
         model.refresh()
+        if DrawDemo.wanted { Task { await DrawDemo.run(on: screen) } }
     }
 
     /// "⌥ Space" rather than the menu glyph for the space bar.
