@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from orb_agent import ground, prompts
-from orb_agent.providers import BadAnswer, Jpeg, Text, pick
+from orb_agent.providers import BadAnswer, Jpeg, ProviderError, Text, pick
 from orb_agent.providers.google import GoogleJsonModel, parse_json
 
 
@@ -159,3 +159,77 @@ def test_the_capabilities_are_listed_with_their_chosen_model():
     app = create_app(SessionStore({"discussion": DiscussionAgent(ScriptedReader([]), FakeLLM(), load_source=lambda u: {})}, save_dir=tempfile.mkdtemp()),
                      capabilities={"locate": "fake:model", "sketch": None})
     assert TestClient(app, base_url=LOCAL).get("/v1/models").json()["capabilities"] == {"locate": "fake:model", "sketch": None}
+
+
+from orb_agent.providers import anthropic as claude  # noqa: E402
+
+
+class FakeMessages:
+    def __init__(self, text, stop_reason="end_turn", fail=None):
+        self.calls, self.text, self.stop_reason, self.fail = [], text, stop_reason, fail
+        self.messages = self
+
+    async def create(self, **kw):
+        self.calls.append(kw)
+        if self.fail:
+            raise self.fail
+
+        class Block:
+            type, text = "text", self.text
+
+        class R:
+            content, stop_reason = [Block], self.stop_reason
+        return R
+
+
+def test_the_claude_adapter_sends_the_frame_as_base64_jpeg_and_asks_for_the_schema():
+    client = FakeMessages('{"yes": true}')
+    model = claude.AnthropicJsonModel("claude-x", client=client)
+    schema = {"type": "object", "properties": {"yes": {"type": "boolean"}}, "required": ["yes"]}
+    answer = asyncio.run(model.ask([Jpeg(b"\xff\xd8"), Text("hi")], schema, max_tokens=50, temperature=0))
+    assert answer == {"yes": True} and model.name == "anthropic:claude-x"
+    kw, = client.calls
+    image, text = kw["messages"][0]["content"]
+    assert image["source"] == {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(b"\xff\xd8").decode()}
+    assert text == {"type": "text", "text": "hi"} and kw["model"] == "claude-x" and kw["max_tokens"] == 50
+    sent = kw["extra_body"]["output_config"]["format"]
+    assert sent["type"] == "json_schema" and sent["schema"]["additionalProperties"] is False
+
+
+def test_a_list_answer_is_asked_inside_an_object_and_comes_back_as_the_list():
+    client = FakeMessages('{"result": [{"box_2d": [1, 2, 3, 4]}]}')
+    answer = asyncio.run(claude.AnthropicJsonModel("c", client=client).ask(
+        [Text("x")], {"type": "array", "items": {"type": "object", "properties": {"n": {"type": "number", "minimum": 0}}}},
+        max_tokens=9, temperature=0))
+    assert answer == [{"box_2d": [1, 2, 3, 4]}]
+    root = client.calls[0]["extra_body"]["output_config"]["format"]["schema"]
+    assert root["required"] == ["result"] and root["properties"]["result"]["items"]["additionalProperties"] is False
+    assert "minimum" not in root["properties"]["result"]["items"]["properties"]["n"]
+
+
+def test_the_claude_adapter_turns_a_non_json_answer_into_a_bad_answer_and_a_failure_into_a_provider_error():
+    with pytest.raises(BadAnswer):
+        asyncio.run(claude.AnthropicJsonModel("c", client=FakeMessages("sorry", "refusal")).ask(
+            [Text("x")], {"type": "object"}, max_tokens=9, temperature=0))
+    with pytest.raises(ProviderError):
+        asyncio.run(claude.AnthropicJsonModel("c", client=FakeMessages("", fail=RuntimeError("down"))).ask(
+            [Text("x")], {"type": "object"}, max_tokens=9, temperature=0))
+
+
+@pytest.mark.parametrize("env, sdk, provider, expected", [
+    ({"ANTHROPIC_API_KEY": "k"}, True, "auto", "anthropic:claude-haiku-5-5"),
+    ({"ANTHROPIC_API_KEY": "k"}, False, "auto", None),
+    ({"ANTHROPIC_API_KEY": "k"}, True, "google", None),
+    ({"GOOGLE_API_KEY": "g", "ANTHROPIC_API_KEY": "k"}, True, "auto", "google:gemini-3.5-flash-lite"),
+    ({"GOOGLE_API_KEY": "g", "ANTHROPIC_API_KEY": "k"}, True, "anthropic", "anthropic:claude-haiku-5-5"),
+    ({"GOOGLE_API_KEY": "g"}, True, "anthropic", None),
+    ({"ANTHROPIC_API_KEY": "k", "ORB_GROUND_MODEL": "claude-y"}, True, "anthropic", "anthropic:claude-y"),
+])
+def test_claude_is_picked_when_asked_for_or_when_it_is_the_only_key_and_the_sdk_is_there(env, sdk, provider, expected, monkeypatch):
+    monkeypatch.setattr("orb_agent.providers.anthropic.importlib.util.find_spec", lambda name: object() if sdk else None)
+    monkeypatch.setattr("orb_agent.providers.google.GoogleJsonModel.__init__",
+                        lambda self, model: setattr(self, "name", f"google:{model}"))
+    monkeypatch.setattr("orb_agent.providers.anthropic.AnthropicJsonModel.__init__",
+                        lambda self, model: setattr(self, "name", f"anthropic:{model}"))
+    chosen = pick("locate", {**env, "ORB_LOCATE_PROVIDER": provider})
+    assert (chosen.name if chosen else None) == expected

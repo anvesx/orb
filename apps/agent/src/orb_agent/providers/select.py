@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import os
 
-from . import google
+from . import anthropic, google
 from .base import JsonModel
 
 CAPABILITIES = ("locate", "sketch")
 PROVIDER_VAR = {"locate": "ORB_LOCATE_PROVIDER", "sketch": "ORB_SKETCH_PROVIDER"}
 MODEL_VAR = {"locate": "ORB_GROUND_MODEL", "sketch": "ORB_SKETCH_MODEL"}
-PROVIDERS = {google.PROVIDER: google}  # in the order that `auto` tries them
+PROVIDERS = {google.PROVIDER: google, anthropic.PROVIDER: anthropic}  # in the order that `auto` tries them
 KEYS = tuple(a.KEY for a in PROVIDERS.values())
 
 
