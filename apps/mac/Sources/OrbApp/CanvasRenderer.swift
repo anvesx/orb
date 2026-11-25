@@ -4,7 +4,8 @@ import OrbUI
 import QuartzCore
 
 /// Draws the canvas's annotations that are on one display (drawing-engine.md section 6). It diffs by id: a new
-/// annotation is planned in ink and drawn in, a gone one is undrawn backwards, an unchanged one is left alone.
+/// annotation is planned in ink and drawn in, a gone one is undrawn backwards, an unchanged mark is left alone and a
+/// card is brought to its state (its diagram, the beats revealed so far).
 @MainActor
 final class CanvasRenderer {
     static let speak: InkColour = {
@@ -15,19 +16,40 @@ final class CanvasRenderer {
     let root = CALayer()
     private let screen: NSScreen
     private var drawn: [String: InkLayers] = [:]
+    private var cards: [String: CardLayers] = [:]
 
     init(screen: NSScreen) {
         self.screen = screen
     }
 
-    func render(_ annotations: [Annotation], appearAfter delay: TimeInterval) {
+    func render(_ annotations: [Annotation], reveals: [BeatReveal] = [], appearAfter delay: TimeInterval) {
         let here = annotations.filter { $0.anchor.displayID == screen.displayID }
         let ids = Set(here.map(\.id))
         for (id, ink) in drawn where !ids.contains(id) {
             drawn[id] = nil
             ink.erase(begin: CACurrentMediaTime())
         }
-        for annotation in here where drawn[annotation.id] == nil {
+        for (id, card) in cards where !ids.contains(id) || here.first(where: { $0.id == id })?.anchor.bounds != card.paper {
+            cards[id] = nil
+            card.erase()
+        }
+        for annotation in here {
+            guard let card = annotation.card else { continue }
+            if let layers = cards[annotation.id] {
+                layers.update(card, reveals: reveals)
+                continue
+            }
+            let (layers, ms) = Telemetry.draw.interval("ink.layers") {
+                CardLayers(id: annotation.id, card: card, paper: annotation.anchor.bounds, display: screen.frame,
+                           scale: screen.backingScaleFactor)
+            }
+            layers.update(card, reveals: reveals)
+            root.addSublayer(layers.root)
+            cards[annotation.id] = layers
+            Telemetry.draw.event("draw.budget", ["id": .name(annotation.id), "layers": .int(layers.shapeCount),
+                                                 "ms_layers": .number(ms)])
+        }
+        for annotation in here where annotation.card == nil && drawn[annotation.id] == nil {
             let others = here.filter { $0.id != annotation.id }.flatMap { local($0.anchor.rects) }
             guard let ink = draw(annotation, avoiding: others) else { continue }
             root.addSublayer(ink.root)

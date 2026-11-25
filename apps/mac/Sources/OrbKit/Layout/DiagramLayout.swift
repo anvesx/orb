@@ -175,14 +175,27 @@ public enum DiagramLayout {
         let width = max(content.width, titleSize.width) + 2 * paperPadding
         let height = content.height + band + 2 * paperPadding
         let final = CGRect(x: paper.midX - width / 2, y: paper.midY - height / 2, width: width, height: height)
-        let titleFrame = CGRect(x: final.minX + paperPadding, y: final.maxY - paperPadding - titleSize.height,
-                                width: titleSize.width, height: titleSize.height)
         let below = CGRect(x: final.minX + paperPadding, y: final.minY + paperPadding,
                            width: width - 2 * paperPadding, height: content.height)
         var diagram = placed.translated(by: CGPoint(x: below.midX - content.midX, y: below.midY - content.midY))
         diagram.bounds = below
-        return CardLayout(paper: final, title: Placed.Words(text: title, style: .title, frame: titleFrame, wrap: inner.width),
-                          diagram: diagram)
+        return CardLayout(paper: final, title: self.title(title, on: final, measure: measure), diagram: diagram)
+    }
+
+    /// The title at the paper's top left.
+    public static func title(_ title: String, on paper: CGRect, measure: Measure) -> Placed.Words {
+        let wrap = paper.width - 2 * paperPadding
+        let size = measure(title, Lettering.title, wrap)
+        return Placed.Words(text: title, style: .title, frame: CGRect(x: paper.minX + paperPadding,
+                                                                      y: paper.maxY - paperPadding - size.height,
+                                                                      width: size.width, height: size.height), wrap: wrap)
+    }
+}
+
+extension Card {
+    /// The card on the paper calm space chose; nil while the writer works.
+    public func layout(on paper: CGRect, measure: DiagramLayout.Measure = { Text.measure($0, $1, maxWidth: $2) }) -> CardLayout? {
+        spec.map { DiagramLayout.card(title: title, spec: $0, measure: measure, paper: paper) }
     }
 }
 

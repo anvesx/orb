@@ -17,15 +17,16 @@ func cardsSheet() throws -> Int {
     try templateCards(audit)
     try beatFilm(audit)
     try calmScreen(audit)
+    try liveCard()
     return problems
 }
 
 private let cardGround = CGColor(srgbRed: 0.93, green: 0.93, blue: 0.94, alpha: 1)
 
-/// The paper the app puts down before the spec arrives: 360 × 240 for 3 beats, 60 more on the long side per beat.
+/// The paper the app puts down before the spec arrives.
 private func estimatedPaper(beats: Int, centre: CGPoint) -> CGRect {
-    let width = 360 + 60 * CGFloat(max(beats - 3, 0))
-    return CGRect(x: centre.x - width / 2, y: centre.y - 120, width: width, height: 240)
+    let size = CalmSpace.paper(beats: beats)
+    return CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height)
 }
 
 @MainActor
@@ -326,4 +327,48 @@ private func calmScreen(_ audit: (String, CardLayout) -> Void) throws {
                        grid.busyness(of: found)),
                 at: CGPoint(x: right.x, y: sheet.size.height - 18), size: 13, bold: true)
     try sheet.write("calm.png")
+}
+
+// MARK: - The app's card layers
+
+/// `cards-live.png`: one card's layers as the app drives them: the paper and title alone, the first beat, all three,
+/// then a revision that adds a node, moves the others and drops an arrow.
+@MainActor
+private func liveCard() throws {
+    let spec = try examples()[0].spec
+    var revised = spec
+    let first = revised.nodes[0].id
+    revised.nodes.insert(.init(id: "cdn", label: "CDN", tone: .good), at: 1)
+    revised.edges = revised.edges.filter { $0.from != first } + [.init(from: first, to: "cdn"), .init(from: "cdn", to: revised.nodes[2].id)]
+    revised.beats[0].reveals = revised.beats[0].reveals.filter { !$0.hasPrefix(first + ">") } + ["cdn", "\(first)>cdn", "cdn>\(revised.nodes[2].id)"]
+    let display = CGRect(x: 2000, y: -300, width: 760, height: 420)
+    let paper = estimatedPaper(beats: spec.beats.count, centre: CGPoint(x: display.midX, y: display.midY))
+    var card = Card.pending(title: "How a cache read works", about: "a cached read",
+                            cues: spec.beats.indices.map { "beat \($0)" })
+    let layers = CardLayers(id: "c1", card: card, paper: paper, display: display, scale: scale)
+    var stills: [(String, Card)] = [("pending: paper and title", card)]
+    card = card.drawing(spec)
+    card.revealed = 1
+    stills.append(("spec laid out, beat 1", card))
+    card.revealed = spec.beats.count
+    stills.append(("all beats", card))
+    var next = card.drawing(revised)
+    next.revealed = next.beats.count
+    stills.append(("revised: CDN added", next))
+    let gap: CGFloat = 16
+    let sheet = Sheet(CGSize(width: CGFloat(stills.count) * (display.width + gap) + gap, height: display.height + 50),
+                      background: cardGround)
+    for (k, (name, state)) in stills.enumerated() {
+        layers.update(state, reveals: [])
+        layers.still()
+        let x = gap + CGFloat(k) * (display.width + gap)
+        sheet.ctx.saveGState()
+        sheet.ctx.translateBy(x: x - display.minX, y: 10 - display.minY)
+        sheet.ctx.clip(to: display)
+        layers.root.render(in: sheet.ctx)
+        sheet.ctx.restoreGState()
+        sheet.label(name, at: CGPoint(x: x, y: display.height + 24), size: 14, bold: true)
+    }
+    print("cards-live: \(layers.shapeCount) shape layers")
+    try sheet.write("cards-live.png")
 }

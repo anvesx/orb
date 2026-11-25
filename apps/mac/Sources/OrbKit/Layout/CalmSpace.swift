@@ -69,3 +69,52 @@ private struct SummedArea {
         return sum / CGFloat(cs.count * rs.count)
     }
 }
+
+/// The screen as a card's placement sees it: how busy each tile is, and what the paper must not cover.
+public struct ScreenRoom: Equatable, Sendable {
+    public var displayID: UInt32
+    public var frameID: UInt64
+    /// Over the display's frame, in global points.
+    public var grid: BusyGrid
+    /// orb's windows, the menu bar, the Dock.
+    public var avoid: [CGRect]
+    public var pointer: CGPoint
+
+    public init(displayID: UInt32, frameID: UInt64, grid: BusyGrid, avoid: [CGRect], pointer: CGPoint) {
+        (self.displayID, self.frameID, self.grid, self.avoid, self.pointer) = (displayID, frameID, grid, avoid, pointer)
+    }
+}
+
+extension CalmSpace {
+    /// Around the pointer, a circle this wide stays clear.
+    public static let pointerClear: CGFloat = 120
+
+    public struct Placement: Equatable, Sendable {
+        public var paper: CGRect
+        public var busyness: CGFloat
+        public var scale: CGFloat
+        /// No calm place was free: the least busy one, or the middle of the screen.
+        public var fallback: Bool
+    }
+
+    /// The paper before the spec is known (section 7.1): 360 × 240 for 3 beats, 60 more on the long side per beat.
+    public static func paper(beats: Int) -> CGSize {
+        CGSize(width: 360 + 60 * CGFloat(max(beats - 3, 0)), height: 240)
+    }
+
+    /// Where a card of `beats` goes in `room`, clear of `marks` and the pointer, near `topic` (else the pointer).
+    public static func place(beats: Int, in room: ScreenRoom, marks: [CGRect] = [], topic: CGPoint? = nil) -> Placement {
+        let size = paper(beats: beats)
+        let pointer = CGRect(x: room.pointer.x - pointerClear / 2, y: room.pointer.y - pointerClear / 2,
+                             width: pointerClear, height: pointerClear)
+        let bounds = room.grid.bounds
+        guard let rect = find(size, in: room.grid, avoid: room.avoid + marks + [pointer], near: topic ?? room.pointer) else {
+            let small = CGSize(width: size.width * scales.last!, height: size.height * scales.last!)
+            let middle = CGRect(x: bounds.midX - small.width / 2, y: bounds.midY - small.height / 2, width: small.width,
+                                height: small.height)
+            return Placement(paper: middle, busyness: room.grid.busyness(of: middle), scale: scales.last!, fallback: true)
+        }
+        let busy = room.grid.busyness(of: rect)
+        return Placement(paper: rect, busyness: busy, scale: rect.width / size.width, fallback: busy > calmEnough)
+    }
+}

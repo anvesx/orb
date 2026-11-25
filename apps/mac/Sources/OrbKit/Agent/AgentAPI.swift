@@ -93,6 +93,49 @@ public struct GroundBox: Codable, Equatable, Sendable {
     }
 }
 
+/// What the service can do with a model behind it (`GET /v1/models`): each capability's model, nil without a key.
+public struct Capabilities: Decodable, Equatable, Sendable {
+    public var locate: String?
+    public var sketch: String?
+
+    public init(locate: String? = nil, sketch: String? = nil) {
+        self.locate = locate
+        self.sketch = sketch
+    }
+}
+
+/// `POST /v1/sketch` (drawing-engine.md section 9.3): what to explain, or with `previous` and `change`, what to revise.
+public struct SketchRequest: Encodable, Equatable, Sendable {
+    /// Base64 of a JPEG of the screen.
+    public var image: String?
+    public var about: String
+    public var title: String
+    public var beats: [String]
+    public var layout: String
+    public var context: String
+    public var previous: DiagramSpec?
+    public var change: String?
+
+    public init(image: Data?, about: String, title: String, beats: [String], layout: String, context: String,
+                previous: DiagramSpec? = nil, change: String? = nil) {
+        self.image = image?.base64EncodedString()
+        (self.about, self.title, self.beats, self.layout, self.context) = (about, title, beats, layout, context)
+        (self.previous, self.change) = (previous, change)
+    }
+}
+
+public struct Sketched: Decodable, Equatable, Sendable {
+    public var spec: DiagramSpec
+    public var ms: Int
+    public var provider: String
+    public var model: String
+    public var repaired: Bool
+
+    public init(spec: DiagramSpec, ms: Int = 0, provider: String = "", model: String = "", repaired: Bool = false) {
+        (self.spec, self.ms, self.provider, self.model, self.repaired) = (spec, ms, provider, model, repaired)
+    }
+}
+
 public struct AgentError: Error, Equatable, LocalizedError {
     public var status: Int  // 0: no answer
     public var message: String
@@ -118,4 +161,7 @@ public protocol AgentAPI: Sendable {
     func state(session: String, since version: Int?) async throws -> [String: JSONValue]?
     /// Where a described thing is on a JPEG of the screen. `strict` checks every answer on its crop.
     func ground(image: Data, query: String, strict: Bool) async throws -> [GroundBox]
+    func capabilities() async throws -> Capabilities
+    /// A diagram for a card, written by the service's sketch model.
+    func sketch(_ request: SketchRequest) async throws -> Sketched
 }

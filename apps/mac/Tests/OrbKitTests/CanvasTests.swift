@@ -206,6 +206,13 @@ struct FakeGrounder: Grounder {
         #expect(Canvas.reduce(s, .undo(at: t0)) == s)
     }
 
+    @Test func aCardWhoseWriterFailedGoesAndUndoSkipsIt() {
+        var s = Canvas.reduce(CanvasState(), .add(mark("m1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(card("c1"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .withdraw("c1"))
+        #expect(s.annotations.map(\.id) == ["m1"] && s.undoable?.what == "mark m1")
+    }
+
     @Test func historyKeepsTheNewestTwenty() {
         var s = CanvasState()
         for k in 0..<25 { s = Canvas.reduce(s, .add(mark("m\(k)"), opID: "o\(k)", at: t0)) }

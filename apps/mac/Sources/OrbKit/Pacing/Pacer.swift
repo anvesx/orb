@@ -24,6 +24,14 @@ public struct PacerBeat: Equatable, Sendable {
     }
 
     public var duration: TimeInterval { natural.values.map { $0.start + $0.duration }.max() ?? 0 }
+
+    /// A card's beats, each timed by the pieces of the parts it reveals in the card's plan.
+    public static func beats(of card: Card, plan: InkPlan, id: String) -> [PacerBeat] {
+        card.beats.map { beat in
+            let parts = Set(beat.reveals.map { "\(id)/\($0)" })
+            return PacerBeat(cue: beat.cue, plan: InkPlan(pieces: plan.pieces.filter { parts.contains($0.part) }))
+        }
+    }
 }
 
 public struct BeatReveal: Equatable, Sendable {

@@ -37,6 +37,8 @@ public struct Glow: Equatable, Sendable {
 /// Pieces in draw order.
 public struct InkPlan: Equatable, Sendable {
     public var pieces: [InkPiece]
+
+    public init(pieces: [InkPiece]) { self.pieces = pieces }
 }
 
 public struct Timing: Equatable, Sendable {

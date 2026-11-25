@@ -35,7 +35,7 @@ public enum CardInk {
         let diagram = card.diagram
         let nodes = Dictionary(uniqueKeysWithValues: diagram.nodes.map { ($0.id, $0) })
         let edges = Dictionary(uniqueKeysWithValues: diagram.edges.map { ($0.id, $0) })
-        var pieces = title(card, id: id, palette: palette)
+        var pieces = paper(card.paper, title: card.title, id: id, palette: palette)
         var drawn = Set<String>()
         let order = diagram.spec.beats.flatMap(\.reveals) + diagram.spec.parts
         for part in order where drawn.insert(part).inserted {
@@ -47,25 +47,31 @@ public enum CardInk {
 
     // MARK: - Paper and title
 
-    static func title(_ card: CardLayout, id: String, palette: Palette) -> [InkPiece] {
+    /// The paper and title alone: what goes down the moment `explain` arrives, before the diagram is known.
+    public static func pending(_ title: String, paper: CGRect, card id: String, palette: Palette = .standard) -> InkPlan {
+        let words = DiagramLayout.title(title, on: paper, measure: { Text.measure($0, $1, maxWidth: $2) })
+        return InkPlan(pieces: self.paper(paper, title: words, id: id, palette: palette))
+    }
+
+    static func paper(_ rect: CGRect, title: Placed.Words, id: String, palette: Palette) -> [InkPiece] {
         let part = "\(id)/title"
         var rng = Seeded(Seeds.of(id, "title"))
-        let sheet = CGPath(roundedRect: card.paper, cornerWidth: paperRadius, cornerHeight: paperRadius, transform: nil)
+        let sheet = CGPath(roundedRect: rect, cornerWidth: paperRadius, cornerHeight: paperRadius, transform: nil)
         var paper = palette.paper
         paper.alpha = 0.96
         var rim = palette.ink
         rim.alpha = 0.14
         let edge = sheet.copy(strokingWithWidth: 1, lineCap: .round, lineJoin: .round, miterLimit: 4)
-        let t = card.title.frame
+        let t = title.frame
         let underline = Centreline.line(from: CGPoint(x: t.minX - 2, y: t.minY + 1),
-                                        to: CGPoint(x: min(t.maxX + 8, card.paper.maxX - paperRadius), y: t.minY + 1),
+                                        to: CGPoint(x: min(t.maxX + 8, rect.maxX - paperRadius), y: t.minY + 1),
                                         overshoot: 3, side: -1, &rng)
         return [
             InkPiece(part: part, outline: sheet, centreline: [], brush: .paper, colour: paper, layer: .under,
                      reveal: .fade, glow: nil),
             InkPiece(part: part, outline: edge, centreline: [], brush: .paper, colour: rim, layer: .under,
                      reveal: .fade, glow: nil),
-        ] + words(card.title, id: part, colour: palette.ink, centred: false) + [felt(underline, part, palette.accent)]
+        ] + words(title, id: part, colour: palette.ink, centred: false) + [felt(underline, part, palette.accent)]
     }
 
     // MARK: - Nodes

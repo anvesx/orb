@@ -95,3 +95,21 @@ extension String {
         return String(self[..<end])
     }
 }
+
+extension ScreenReading {
+    public static let sketchBudget = 6 * 1024
+
+    /// What the diagram writer reads beside the picture: the selection first, then the screen's text, then the
+    /// front document's, cut to `sketchBudget` bytes.
+    public var sketchContext: String {
+        let parts = [selection.map { "Selected: " + $0 }, screenText.map { "On the screen:\n" + $0 },
+                     document.map { "From \($0.name):\n" + $0.text }]
+        var out = ""
+        for part in parts.compactMap({ $0 }) where !part.isEmpty {
+            let room = Self.sketchBudget - out.utf8.count - 2
+            guard room > 0 else { break }
+            out += (out.isEmpty ? "" : "\n\n") + String(decoding: Data(part.utf8).prefix(room), as: UTF8.self)
+        }
+        return out
+    }
+}

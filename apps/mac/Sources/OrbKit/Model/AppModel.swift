@@ -4,7 +4,6 @@ import Observation
 import os
 
 let trace = Logger(subsystem: "ai.anvesx.orb", category: "call")
-let drawLog = Logger(subsystem: "ai.anvesx.orb", category: "draw")
 
 /// The one model that the UI reads. It runs the call machine's effects and talks to the service, the voice
 /// transport and the context providers. The UI calls its intents only.
@@ -25,6 +24,9 @@ public final class AppModel {
     /// The beats of the current card to reveal, in order, with the time each starts.
     public private(set) var reveals: [BeatReveal] = []
     @ObservationIgnored var cardReadyAt: Date?
+    /// Whether the agent service has a model to write diagrams (nil: not known yet), read at the call's start.
+    public private(set) var canSketch: Bool?
+    @ObservationIgnored var cards = 0
     /// "Preview · pricing.pdf": what orb last read on the screen in this call.
     public private(set) var seeing: String?
     /// Whether orb may capture the screen (nil: not asked yet).
@@ -131,15 +133,20 @@ public final class AppModel {
             captions = Captions()
             turnLog = TurnLog()
             seeing = nil
+            cards = 0
+            canSketch = nil
             tasks["prepare"] = Task { await prepare() }
+            tasks["capabilities"] = Task { [api] in canSketch = (try? await api.capabilities()).map { $0.sketch != nil } }
         case .cancelPrepare:
             cancel("prepare")
         case .connect(let token):
             tasks["call"] = Task { await connect(token) }
         case .disconnect:
-            ["call", "tail", "join", "idle"].forEach(cancel)
+            (["call", "tail", "join", "idle", "pacer"] + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
             youSpeaking = false
             draw(.callEnded)
+            pacer = PacerState()
+            reveals = []
             sharing = false
             Task { [screen] in
                 await screen?.feed(nil)
@@ -268,53 +275,182 @@ public final class AppModel {
         guard let screen, settings.screen else { return CanvasAnswer.failed(Self.screenOff).json }
         guard let op = CanvasOp.decode(payload) else { return CanvasAnswer.failed("orb did not understand the op.").json }
         Telemetry.draw.event("draw.op", ["op": .name(op.op.rawValue), "opId": .name(op.opId),
-                                         "style": .name(op.style?.rawValue ?? op.layout ?? "")])
-        switch op.op {
-        case .erase:
-            guard let id = op.id else { return CanvasAnswer.failed("Erase needs an id, or \"all\".").json }
-            let ids = canvas.ids([id])
-            guard !ids.isEmpty || id == "all" else { return CanvasAnswer.failed("There is no mark \(id) on the screen.").json }
-            draw(.erase([id]))
-            Telemetry.draw.event("draw.erase", ["ids": .name(ids.joined(separator: ",")), "removed": .int(ids.count)])
-            return CanvasAnswer.erased(ids.count).json
-        case .explain, .revise, .undo:
-            return CanvasAnswer.failed("Drawing diagrams and undo are not available yet.").json
-        case .mark:
-            return await mark(op, on: screen)
+                                         "style": .name(op.style?.rawValue ?? op.layout ?? ""),
+                                         "beats": .int(op.beats?.count ?? 0), "id": .name(op.id ?? "")])
+        let answer = switch op.op {
+        case .mark: await mark(op, on: screen)
+        case .explain: await explain(op, on: screen)
+        case .revise: revise(op, on: screen)
+        case .erase: erase(op)
+        case .undo: undo()
+        }
+        if let error = answer.error {
+            Telemetry.draw.event("draw.error", ["op": .name(op.op.rawValue), "opId": .name(op.opId), "error": .name(error)])
+        }
+        return answer.json
+    }
+
+    func erase(_ op: CanvasOp) -> CanvasAnswer {
+        guard let id = op.id else { return .failed("Erase needs an id, \"last\" or \"all\".") }
+        let ids = canvas.ids([id])
+        guard !ids.isEmpty || id == "all" else { return .failed("There is nothing called \(id) on the screen.") }
+        draw(.erase([id]))
+        Telemetry.draw.event("draw.erase", ["ids": .name(ids.joined(separator: ",")), "removed": .int(ids.count)])
+        return .erased(ids.count)
+    }
+
+    func undo() -> CanvasAnswer {
+        guard let edit = canvas.undoable else { return .failed("There is nothing to undo.") }
+        draw(.undo(at: .now))
+        Telemetry.draw.event("draw.undo", ["undone": .name(edit.what), "left": .int(canvas.history.count)])
+        return .undone(edit.what)
+    }
+
+    static let noSketchModel = "Explanations need a model key in the agent service."
+
+    /// Paper and title down at once, in the calmest place near the topic; the diagram is written in the background.
+    func explain(_ op: CanvasOp, on screen: ScreenService) async -> CanvasAnswer {
+        guard canSketch != false else { return .failed(Self.noSketchModel) }
+        let cues = (op.beats ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let about = op.about, !about.isEmpty, (2...6).contains(cues.count) else {
+            return .failed("An explanation needs what it is about and 2 to 6 phrases you will say.")
+        }
+        guard let room = await screen.room() else { return .failed("orb can't see the screen yet.") }
+        guard call.phase == .live else { return .failed("The call ended.") }
+        let marks = canvas.annotations.filter { $0.card == nil && $0.anchor.displayID == room.displayID }
+        let topic = marks.last.map { CGPoint(x: $0.anchor.bounds.midX, y: $0.anchor.bounds.midY) }
+        let (placed, ms) = Telemetry.draw.interval("card.place") {
+            CalmSpace.place(beats: cues.count, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
+        }
+        cards += 1
+        let id = "c\(cards)"
+        let title = op.title.flatMap { $0.isEmpty ? nil : $0 } ?? about
+        draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues)),
+                             anchor: .screen(displayID: room.displayID, rects: [placed.paper], frameID: room.frameID)),
+                  opID: op.opId, at: .now))
+        let p = placed.paper.integral
+        Telemetry.draw.event("draw.card.placed", [
+            "id": .name(id), "display": .int(Int(room.displayID)), "rect": .name("\(Int(p.minX)),\(Int(p.minY)) \(Int(p.width))x\(Int(p.height))"),
+            "busyness": .number(Double(placed.busyness)), "scale": .number(Double(placed.scale)),
+            "fallback": .name("\(placed.fallback)"), "ms": .number(ms),
+        ])
+        write(id, on: screen) { jpeg, context in
+            SketchRequest(image: jpeg, about: about, title: title, beats: cues, layout: op.layout ?? "auto", context: context)
+        }
+        return .explaining(id: id, beats: cues.count)
+    }
+
+    func revise(_ op: CanvasOp, on screen: ScreenService) -> CanvasAnswer {
+        guard let id = op.id, let card = canvas.annotations.first(where: { $0.id == id })?.card else {
+            return .failed("There is no card \(op.id ?? "") on the screen.")
+        }
+        guard let change = op.change, !change.isEmpty else { return .failed("Say what to change on the card.") }
+        guard let previous = card.spec else { return .failed("Card \(id) is still being drawn. Revise it once it is up.") }
+        guard canSketch != false else { return .failed(Self.noSketchModel) }
+        write(id, on: screen) { jpeg, context in
+            SketchRequest(image: jpeg, about: card.title.isEmpty ? change : card.title, title: card.title,
+                          beats: card.beats.map(\.cue), layout: previous.layout.rawValue, context: context,
+                          previous: previous, change: change)
+        }
+        return .revising(id: id)
+    }
+
+    static let sketchBudget: Duration = .seconds(12)
+
+    /// Asks the writer for card `id`'s diagram with the frame and the text around the pointer, then draws it.
+    func write(_ id: String, on screen: ScreenService,
+               _ request: @escaping @Sendable (Data?, String) -> SketchRequest) {
+        let api = self.api
+        tasks["sketch:\(id)"] = Task { [weak self] in
+            async let jpeg = screen.jpeg()
+            async let context = screen.sketchContext()
+            let asked = request(await jpeg, await context)
+            let t0 = Date.now
+            let outcome = await within(Self.sketchBudget) { try await api.sketch(asked) }
+            guard !Task.isCancelled, let self else { return }
+            self.drew(id, outcome, ms: Date.now.timeIntervalSince(t0) * 1000)
         }
     }
 
-    func mark(_ op: CanvasOp, on screen: ScreenService) async -> String {
+    func drew(_ id: String, _ outcome: Result<Sketched, Error>?, ms: Double) {
+        tasks["sketch:\(id)"] = nil
+        guard let annotation = canvas.annotations.first(where: { $0.id == id }), let card = annotation.card else {
+            return Telemetry.draw.event("draw.sketch", ["id": .name(id), "ms": .number(ms), "error": .name("the card is gone")])
+        }
+        let revising = card.spec != nil
+        func fail(_ why: String) {
+            Telemetry.draw.event("draw.sketch", ["id": .name(id), "ms": .number(ms), "revise": .name("\(revising)"),
+                                                 "error": .name(why)])
+            if !revising { draw(.withdraw(id)) }
+        }
+        let sketched: Sketched
+        switch outcome {
+        case nil: return fail("no answer in \(Self.sketchBudget)")
+        case .failure(let error): return fail(error.localizedDescription)
+        case .success(let s): sketched = s
+        }
+        guard let spec = sketched.spec.repaired(beats: card.beats.count) else { return fail("fewer than 2 nodes") }
+        let drawn = card.drawing(spec)
+        Telemetry.draw.event("draw.sketch", [
+            "id": .name(id), "ms": .number(ms), "ms_writer": .int(sketched.ms), "provider": .name(sketched.provider),
+            "model": .name(sketched.model), "nodes": .int(spec.nodes.count), "edges": .int(spec.edges.count),
+            "repaired": .name("\(sketched.repaired || spec != sketched.spec)"), "revise": .name("\(revising)"),
+        ])
+        let (layout, msLayout) = Telemetry.draw.interval("sketch.layout") { drawn.layout(on: annotation.anchor.bounds)! }
+        Telemetry.draw.event("draw.layout", [
+            "id": .name(id), "template": .name(layout.diagram.layout.rawValue), "asked": .name(spec.layout.rawValue),
+            "scale": .number(Double(layout.diagram.scale)),
+            "min_font": .number(Double(Lettering.label.size * layout.diagram.scale)), "ms": .number(msLayout),
+            "problems": .int(layout.problems.count), "first_problem": .name(layout.problems.first.map { "\($0)" } ?? ""),
+        ])
+        draw(.revise(id, spec: spec))
+        if revising {
+            let (before, after) = (Set(card.spec?.parts ?? []), Set(spec.parts))
+            Telemetry.draw.event("draw.revise", ["id": .name(id), "added": .int(after.subtracting(before).count),
+                                                 "removed": .int(before.subtracting(after).count),
+                                                 "kept": .int(after.intersection(before).count)])
+        } else {
+            cardReady(id: id, beats: PacerBeat.beats(of: drawn, plan: CardInk.plan(layout, card: id), id: id))
+        }
+    }
+
+    /// The node of a card on the screen, else wherever the screen's grounders find it.
+    func ground(_ target: Target, on screen: ScreenService) async -> Grounded {
+        if let anchor = canvas.cardPart(target.what) { return .found(anchor: anchor, by: .card, matches: 1, confidence: nil) }
+        return await screen.ground(target)
+    }
+
+    func mark(_ op: CanvasOp, on screen: ScreenService) async -> CanvasAnswer {
         guard let what = op.target, !what.isEmpty, let kind = op.kind else {
-            return CanvasAnswer.failed("A mark needs a target and its kind.").json
+            return .failed("A mark needs a target and its kind.")
         }
         let style = op.style ?? .underline
         let second = style == .connect ? op.to.flatMap { to in op.toKind.map { Target(to, kind: $0) } } : nil
         if style == .connect, second == nil || second?.what.isEmpty == true {
-            return CanvasAnswer.failed("A connect mark needs a second target, `to`, and its kind.").json
+            return .failed("A connect mark needs a second target, `to`, and its kind.")
         }
         let t0 = Date.now
-        let found = await screen.ground(Target(what, kind: kind))
+        let found = await ground(Target(what, kind: kind), on: screen)
         guard case .found(let anchor, let by, let matches, let confidence) = found else {
-            guard case .notFound(let why) = found else { return "{}" }
-            return CanvasAnswer.notFound(second == nil ? why : "The first end, \"\(what)\": \(why)").json
+            guard case .notFound(let why) = found else { return .failed("orb lost the target.") }
+            return .notFound(second == nil ? why : "The first end, \"\(what)\": \(why)")
         }
         var to: Anchor?
         if let second {
-            switch await screen.ground(second) {
+            switch await ground(second, on: screen) {
             case .notFound(let why):
-                return CanvasAnswer.notFound("The second end, \"\(second.what)\": \(why)").json
+                return .notFound("The second end, \"\(second.what)\": \(why)")
             case .found(let other, _, _, _):
                 guard other.displayID == anchor.displayID else {
-                    return CanvasAnswer.notFound("\"\(what)\" and \"\(second.what)\" are on different displays.").json
+                    return .notFound("\"\(what)\" and \"\(second.what)\" are on different displays.")
                 }
                 to = other
             }
         }
         let grounded = Date.now.timeIntervalSince(t0) * 1000
-        guard call.phase == .live else { return CanvasAnswer.notFound("The call ended.").json }
+        guard call.phase == .live else { return .notFound("The call ended.") }
         let rects = anchor.rects + (to?.rects ?? [])
-        let luma = await screen.luma(around: rects)
+        let luma = by == .card ? Contrast.luma(CardInk.Palette.standard.paper) : await screen.luma(around: rects)
         let note = op.note ?? ""
         draw(.add(Annotation(id: op.opId, kind: .mark(style, to: to), anchor: anchor, note: note, luma: luma),
                   opID: op.opId, at: .now))
@@ -323,7 +459,7 @@ public final class AppModel {
             "ms_ground": .number(grounded), "luma": .number(Double(luma ?? -1)),
             "ground": .name(luma.map { "\(Contrast.ground($0))" } ?? "unknown"), "note": .words(note),
         ])
-        return CanvasAnswer.found(id: op.opId, by: by, matches: matches, confidence: confidence).json
+        return .found(id: op.opId, by: by, matches: matches, confidence: confidence)
     }
 
     func draw(_ event: CanvasEvent) {
@@ -344,9 +480,11 @@ public final class AppModel {
         pacer = next
         for case .reveal(let beat) in effects {
             reveals.append(beat)
+            draw(.reveal(beat.card, upTo: beat.beat + 1))
             let sinceCard = Int((cardReadyAt.map { beat.at.timeIntervalSince($0) } ?? 0) * 1000)
-            let offset = beat.cueOffset.map { Int($0 * 1000) } ?? -1
-            drawLog.debug("draw.beat id=\(beat.card, privacy: .public) k=\(beat.beat) how=\(beat.how.rawValue, privacy: .public) ms=\(sinceCard) cueOffsetMs=\(offset)")
+            Telemetry.draw.event("draw.beat", ["id": .name(beat.card), "k": .int(beat.beat), "how": .name(beat.how.rawValue),
+                                               "ms_since_card": .int(sinceCard),
+                                               "cue_offset_ms": .int(beat.cueOffset.map { Int($0 * 1000) } ?? -1)])
         }
         guard let deadline = pacer.deadline else { return cancel("pacer") }
         after("pacer", .seconds(max(0, deadline.timeIntervalSinceNow))) { $0.pace(.tick(.now)) }

@@ -82,6 +82,26 @@ final class Stub: URLProtocol, @unchecked Sendable {
         #expect(body["image"] as? String == "/9gB" && body["query"] as? String == "the blue robot" && body["strict"] as? Bool == true)
     }
 
+    @Test func sketchSendsTheRequestAndReadsTheSpec() async throws {
+        Stub.answers["POST /v1/sketch"] = (200, #"""
+            {"spec": {"layout": "row", "nodes": [{"id": "a", "label": "A", "shape": "box", "tone": "plain", "detail": ""},
+             {"id": "b", "label": "B", "shape": "drum", "tone": "accent", "detail": "x"}],
+             "edges": [{"from": "a", "to": "b", "label": ""}], "beats": [{"reveals": ["a"]}, {"reveals": ["b", "a>b"]}]},
+             "ms": 2100, "provider": "google", "model": "flash", "repaired": false}
+            """#)
+        Stub.answers["GET /v1/models"] = (200, #"{"gemini": {}, "capabilities": {"locate": "google:x", "sketch": null}}"#)
+        let c = Stub.client()
+        let previous = DiagramSpec(layout: .row, nodes: [.init(id: "a", label: "A")], edges: [], beats: [])
+        let out = try await c.sketch(SketchRequest(image: Data([0xFF, 0xD8]), about: "a to b", title: "AB",
+                                                   beats: ["first a", "then b"], layout: "auto", context: "",
+                                                   previous: previous, change: "add b"))
+        #expect(out.spec.edges.map(\.id) == ["a>b"] && out.ms == 2100 && out.spec.nodes[1].shape == .drum)
+        let body = try JSONSerialization.jsonObject(with: Data(Stub.seen[0].body.utf8)) as! [String: Any]
+        #expect(body["image"] as? String == "/9g=" && body["beats"] as? [String] == ["first a", "then b"])
+        #expect((body["previous"] as? [String: Any])?["layout"] as? String == "row" && body["change"] as? String == "add b")
+        #expect(try await c.capabilities() == Capabilities(locate: "google:x", sketch: nil))
+    }
+
     @Test func aServiceThatDoesNotAnswerSaysHowToStartIt() async {
         let c = AgentClient(base: URL(string: "http://127.0.0.1:1")!)
         let e = await #expect(throws: AgentError.self) { try await c.health() }

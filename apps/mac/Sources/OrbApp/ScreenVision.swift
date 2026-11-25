@@ -35,6 +35,15 @@ enum ScreenVision {
         }
     }
 
+    /// Each line's box in global points.
+    static func lineRects(_ seen: Seen) -> [CGRect] {
+        seen.lines.compactMap { line in
+            (try? line.boundingBox(for: line.string.startIndex..<line.string.endIndex))
+                .flatMap { $0?.boundingBox }
+                .map { ScreenMap.rect(vision: $0, display: seen.display.frame) }
+        }
+    }
+
     /// The first recognition of a session loads Vision's model, about a second.
     static func warmUp() {
         let request = VNRecognizeTextRequest()

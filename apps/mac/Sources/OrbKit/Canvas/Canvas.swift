@@ -95,6 +95,8 @@ public enum CanvasEvent: Equatable, Sendable {
     case revise(String, spec: DiagramSpec)
     case reveal(String, upTo: Int)
     case undo(at: Date)
+    /// A card whose writer failed goes, with nothing to undo.
+    case withdraw(String)
     case callEnded
     case youSpoke
     case orbSpeaking
@@ -147,6 +149,8 @@ public enum Canvas {
                 let undone = applying(edit.undo, to: s, at: at)
                 if undone.annotations != s.annotations { return undone }
             }
+        case .withdraw(let id):
+            s.annotations.removeAll { $0.id == id }
         case .callEnded:
             s = CanvasState()
         case .youSpoke:

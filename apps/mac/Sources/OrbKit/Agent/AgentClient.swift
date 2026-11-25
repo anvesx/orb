@@ -52,6 +52,15 @@ public struct AgentClient: AgentAPI {
         return try await send("POST", "v1/ground", body, as: Answer.self).boxes
     }
 
+    public func capabilities() async throws -> Capabilities {
+        struct Models: Decodable { var capabilities: Capabilities? }
+        return try await get("v1/models", as: Models.self).capabilities ?? Capabilities()
+    }
+
+    public func sketch(_ request: SketchRequest) async throws -> Sketched {
+        try await send("POST", "v1/sketch", request, as: Sketched.self)
+    }
+
     // MARK: - HTTP
 
     func get<T: Decodable>(_ path: String, as: T.Type) async throws -> T {

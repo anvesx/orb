@@ -25,6 +25,16 @@ final class FakeAPI: AgentAPI, @unchecked Sendable {
     func token(session: String) async throws -> VoiceToken { VoiceToken(url: "wss://x", room: "orb-\(session)", identity: "u", token: "t") }
     func state(session: String, since version: Int?) async throws -> [String: JSONValue]? { nil }
     func ground(image: Data, query: String, strict: Bool) async throws -> [GroundBox] { [] }
+    var abilities = Capabilities(locate: "google:l", sketch: "google:s")
+    var sketches: [SketchRequest] = []
+    var sketchAnswer: Result<Sketched, AgentError> = .failure(AgentError(status: 502, message: "no spec"))
+    var sketchDelay: Duration = .zero
+    func capabilities() async throws -> Capabilities { abilities }
+    func sketch(_ request: SketchRequest) async throws -> Sketched {
+        sketches.append(request)
+        try await Task.sleep(for: sketchDelay)
+        return try sketchAnswer.get()
+    }
 }
 
 final class FakeTransport: VoiceTransport, @unchecked Sendable {
@@ -68,6 +78,9 @@ final class FakeScreen: ScreenService, @unchecked Sendable {
     }
 
     func luma(around rects: [CGRect]) async -> CGFloat? { around }
+    var calm: ScreenRoom?
+    func room() async -> ScreenRoom? { calm }
+    func jpeg() async -> Data? { Data([0xFF, 0xD8]) }
 }
 
 @MainActor
@@ -133,8 +146,9 @@ func waitFor(_ ok: () -> Bool) async {
         let missed = await transport.served[CanvasOp.method]!(#"{"v":2,"op":"mark","opId":"a2","target":"refund policy","kind":"text"}"#)
         #expect(missed.contains("\"found\":false") && m.canvas.annotations.count == 1)
         #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"erase","opId":"a3","id":"all"}"#) == #"{"erased":1}"#)
+        #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"undo","opId":"a4"}"#) == #"{"undone":"erase all"}"#)
         for op in [#"{"v":2,"op":"explain","opId":"b1","about":"a","title":"t","beats":["x y","z w"]}"#,
-                   #"{"v":2,"op":"revise","opId":"b2","id":"c1","change":"c"}"#, #"{"v":2,"op":"undo","opId":"b3"}"#,
+                   #"{"v":2,"op":"revise","opId":"b2","id":"c1","change":"c"}"#,
                    #"{"v":2,"op":"erase","opId":"b4","id":"m1"}"#] {
             #expect(await transport.served[CanvasOp.method]!(op).contains("\"error\""))
         }
@@ -216,5 +230,121 @@ func waitFor(_ ok: () -> Bool) async {
         await waitFor { m.reveals.count == 2 }
         #expect(m.reveals.map(\.how) == [.cue, .cue])
         #expect(m.pacer.waiting == 0)
+    }
+}
+
+@MainActor @Suite struct CardFlowTests {
+    let api = FakeAPI(), transport = FakeTransport(), screen = FakeScreen()
+    static let spec = DiagramSpec(layout: .row,
+                                  nodes: [.init(id: "req", label: "Request"), .init(id: "cache", label: "Cache", tone: .accent),
+                                          .init(id: "db", label: "Database", shape: .drum)],
+                                  edges: [.init(from: "req", to: "cache"), .init(from: "cache", to: "db", label: "miss")],
+                                  beats: [.init(reveals: ["req"]), .init(reveals: ["cache", "req>cache"]),
+                                          .init(reveals: ["db", "cache>db"])])
+    static let explain = #"{"v":2,"op":"explain","opId":"e1","about":"how a read goes through the cache","title":"Read path","beats":["a request comes in","the cache answers hits","misses go to the database"],"layout":"row"}"#
+
+    init() {
+        screen.calm = ScreenRoom(displayID: 1, frameID: 3,
+                           grid: BusyGrid(columns: 60, rows: 40, busyness: [CGFloat](repeating: 0.1, count: 2400)),
+                           avoid: [CGRect(x: 0, y: 936, width: 1440, height: 24)], pointer: CGPoint(x: 1300, y: 100))
+        api.sketchAnswer = .success(Sketched(spec: Self.spec, ms: 2100, provider: "google", model: "flash"))
+    }
+
+    func live() async -> AppModel {
+        var settings = Settings()
+        settings.screen = true
+        let m = AppModel(transport: transport, screen: screen, settings: settings, microphone: { true },
+                         makeAPI: { [api] _ in api })
+        m.talkDown()
+        await waitFor { transport.served.count == 2 && m.call.phase == .live && m.canSketch != nil }
+        return m
+    }
+
+    func op(_ json: String) async -> String { await transport.served[CanvasOp.method]!(json) }
+
+    @Test func explainPutsThePaperDownAtOnceThenTheDiagramPacedToOrbsWords() async {
+        api.sketchDelay = .milliseconds(150)
+        let m = await live()
+        #expect(await op(Self.explain) == #"{"beats":3,"id":"c1","started":true}"#)
+        let paper = m.canvas.focus!
+        #expect(paper.card?.body == .pending(about: "how a read goes through the cache") && paper.card?.title == "Read path")
+        #expect(paper.anchor.bounds.size == CalmSpace.paper(beats: 3) && !paper.anchor.bounds.intersects(screen.calm!.avoid[0]))
+        transport.continuation?.yield(.agentState(.speaking))
+        transport.continuation?.yield(.orbWords(segment: "r1", chunk: "So a request comes in"))
+        await waitFor { m.canvas.focus?.card?.revealed == 1 }
+        #expect(m.canvas.focus?.card?.spec == Self.spec && m.reveals.map(\.beat) == [0])
+        #expect(api.sketches.first?.beats.count == 3 && api.sketches.first?.image != nil && api.sketches.first?.previous == nil)
+        transport.continuation?.yield(.orbWords(segment: "r1", chunk: ", and the cache answers hits"))
+        await waitFor { m.canvas.focus?.card?.revealed == 2 }
+        #expect(m.reveals.map(\.how) == [.late, .cue])
+        transport.continuation?.yield(.agentState(.listening))
+        await waitFor { m.canvas.focus?.card?.revealed == 3 }
+        #expect(m.reveals.last?.how == .end)
+        transport.continuation?.yield(.youSpeaking(true))
+        await waitFor { m.youSpeaking }
+        #expect(m.canvas.annotations.map(\.id) == ["c1"])
+    }
+
+    @Test func aNodeOfTheCardOnScreenIsWhatAMarkFinds() async {
+        let m = await live()
+        _ = await op(Self.explain)
+        await waitFor { m.canvas.focus?.card?.spec != nil }
+        m.draw(.reveal("c1", upTo: 2))
+        let circled = await op(#"{"v":2,"op":"mark","opId":"a1","target":"the cache","kind":"visual","style":"circle"}"#)
+        #expect(circled.contains(#""by":"card""#) && screen.asked.isEmpty)
+        let node = m.canvas.annotations[0].card!.layout(on: m.canvas.annotations[0].anchor.bounds)!.diagram.nodes[1]
+        #expect(m.canvas.focus?.anchor.rects == [node.frame])
+        _ = await op(#"{"v":2,"op":"mark","opId":"a2","target":"Database","kind":"text","style":"box"}"#)
+        #expect(screen.asked == [Target("Database", kind: .text)])  // not drawn yet: the screen is asked
+    }
+
+    @Test func reviseSendsTheDiagramAndTheChangeAndShowsTheNewOneWhole() async {
+        let m = await live()
+        _ = await op(Self.explain)
+        await waitFor { m.canvas.focus?.card?.spec != nil }
+        #expect(await op(#"{"v":2,"op":"revise","opId":"r1","id":"c9","change":"x"}"#).contains("no card c9"))
+        var cdn = Self.spec
+        cdn.nodes.insert(.init(id: "cdn", label: "CDN"), at: 1)
+        cdn.beats[0].reveals.append("cdn")
+        api.sketchAnswer = .success(Sketched(spec: cdn))
+        #expect(await op(#"{"v":2,"op":"revise","opId":"r2","id":"c1","change":"put a CDN first"}"#) == #"{"id":"c1","started":true}"#)
+        await waitFor { m.canvas.focus?.card?.spec == cdn }
+        #expect(m.canvas.focus?.card?.revealed == 3)
+        #expect(api.sketches.last?.previous == Self.spec && api.sketches.last?.change == "put a CDN first")
+        #expect(await op(#"{"v":2,"op":"undo","opId":"u1"}"#) == #"{"undone":"revise c1"}"#)
+        #expect(m.canvas.focus?.card?.spec == Self.spec)
+    }
+
+    @Test func eraseAndUndoGoThroughTheCanvasHistory() async {
+        let m = await live()
+        _ = await op(Self.explain)
+        #expect(await op(#"{"v":2,"op":"erase","opId":"x1","id":"last"}"#) == #"{"erased":1}"#)
+        #expect(m.canvas.annotations.isEmpty)
+        #expect(await op(#"{"v":2,"op":"undo","opId":"x2"}"#) == #"{"undone":"erase c1"}"#)
+        #expect(m.canvas.annotations.map(\.id) == ["c1"])
+        #expect(await op(#"{"v":2,"op":"undo","opId":"x3"}"#) == #"{"undone":"explain c1"}"#)
+        #expect(await op(#"{"v":2,"op":"undo","opId":"x4"}"#).contains("nothing to undo"))
+    }
+
+    @Test func aWriterThatFailsTakesThePaperAwayAndNoKeySaysSoAtOnce() async {
+        api.sketchAnswer = .failure(AgentError(status: 502, message: "The sketch model failed."))
+        let m = await live()
+        #expect(await op(Self.explain).contains("\"started\":true"))
+        await waitFor { m.canvas.annotations.isEmpty }
+        #expect(m.canvas.annotations.isEmpty && m.canvas.history.count == 1)
+        api.abilities.sketch = nil
+        m.hangUp()
+        await waitFor { m.call.phase == .idle }
+        m.talkDown()
+        await waitFor { m.call.phase == .live && m.canSketch == false }
+        #expect(await op(Self.explain) == #"{"error":"Explanations need a model key in the agent service."}"#)
+        #expect(await op(#"{"v":2,"op":"explain","opId":"e3","about":"a","beats":["one"]}"#).contains("error"))
+    }
+
+    @Test func withoutAFrameThereIsNowhereToPutTheCard() async {
+        screen.calm = nil
+        let m = await live()
+        #expect(await op(Self.explain).contains("can't see the screen"))
+        #expect(m.canvas.annotations.isEmpty)
     }
 }

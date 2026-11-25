@@ -24,7 +24,8 @@ final class Shell {
         island = IslandWindow()
         let screen = MacScreen(api: { AgentClient(base: Settings.load().serviceBase) },
                                excluded: { [panel = island.panel] in [panel.frame] })
-        model = AppModel(transport: LiveKitTransport(), screen: screen)
+        let demo = CardDemo.wanted ? DemoVoice() : nil
+        model = demo.map { CardDemo.model(screen: screen, voice: $0) } ?? AppModel(transport: LiveKitTransport(), screen: screen)
         island.show(IslandRoot(model: model, island: island, actions: PanelActions(
             openSettings: { [weak self] in self?.showSettings() },
             allowScreen: { Self.openPrivacy("Privacy_ScreenCapture") })))
@@ -37,6 +38,7 @@ final class Shell {
         KeyboardShortcuts.onKeyDown(for: .panel) { [weak self] in self?.island.expanded.toggle() }
         model.refresh()
         if DrawDemo.wanted { Task { await DrawDemo.run(on: screen) } }
+        if let demo { Task { [model] in await CardDemo.run(model, demo) } }
     }
 
     /// "⌥ Space" rather than the menu glyph for the space bar.

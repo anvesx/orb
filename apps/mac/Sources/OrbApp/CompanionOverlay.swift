@@ -46,7 +46,8 @@ final class CompanionOverlay {
             flight = Flight(to: canvas.focus.map(Self.stand), from: last, start: CACurrentMediaTime(),
                             duration: canvas.focus == nil ? 0.35 : 0.5)
         }
-        overlays.forEach { $0.renderer.render(canvas.annotations, appearAfter: flight.duration * 0.7) }
+        let reveals = model.reveals
+        overlays.forEach { $0.renderer.render(canvas.annotations, reveals: reveals, appearAfter: flight.duration * 0.7) }
     }
 
     /// Where the companion stands for an annotation: under the start of a passage, under the middle of a loop.
