@@ -486,11 +486,24 @@ timings.
 |---|---|---|
 | `explain` tool → paper and title on screen | ≤ 150 ms | RPC + calm space (≤ 5 ms) + paper |
 | JPEG of the frame | ≤ 60 ms | reused from grounding when fresh |
-| writer call | ≤ 2.5 s p50, 4 s p90 | estimate for ~600 output tokens; DE-6 measures |
+| writer call | ≤ 2.5 s p50, 4 s p90 | measured below; `gemini-3.5-flash` meets it |
 | validate + layout + plan + layers | ≤ 25 ms | signposts `sketch.layout`, `ink.plan`, `ink.layers` |
 | first card stroke after the tool call | ≤ 3 s p50 | orb is already saying beat 0's phrase |
 | cue heard → pen down | ≤ 50 ms | Pacer on the main actor |
 | `mark` | grounding budgets unchanged; ink ≤ 4 ms | |
+
+**Measured (DE-6, `apps/agent/scripts/sketch_latency.py`, 2026-11-25, one run, whole call, no streaming, one 1280x800 JPEG
+and a 3-beat "read path" request with the real `scene.schema.json`, calls in sequence):**
+| Model | N | ok | p50 | p90 | min / max |
+|---|---|---|---|---|---|
+| `gemini-3.5-flash` (thinking budget 0) | 20 | 20, none repaired | 2169 ms | 2591 ms | 1806 / 3262 ms |
+| `gemini-3.5-flash-lite` | 20 | 0 | no number | no number | every call was a 400 |
+
+The flash-lite calls failed because the Google adapter turned thinking off with `thinking_budget=0`, which that model
+rejects with an opaque 400 that the old fallback (matching the word "thinking") did not catch. The adapter now retries
+a 400 with `thinking_level="MINIMAL"` (a single probe call then succeeded on both models), so flash-lite still needs
+its 20-call measurement; the default model is not decided by this run. The harness reports total time only: the
+adapter does not stream, so there is no time to first token.
 
 ## 12. Logging and the telemetry seam
 `Telemetry` (OrbKit, one struct): `event(_ name: StaticString, _ fields: [String: LogValue])` and

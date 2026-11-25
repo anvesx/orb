@@ -33,12 +33,12 @@ class GoogleJsonModel:
         self.client = client
         self.model = model
         self.name = f"{PROVIDER}:{model}"
-        self.thinking_off = True
+        self.thinking = 0  # how thinking is turned down: a zero budget, then the minimal level, then the default
 
     def config(self, schema: dict, max_tokens: int, temperature: float):
         from google.genai import types
 
-        thinking = types.ThinkingConfig(thinking_budget=0) if self.thinking_off else None
+        thinking = (types.ThinkingConfig(thinking_budget=0), types.ThinkingConfig(thinking_level="MINIMAL"), None)[self.thinking]
         return types.GenerateContentConfig(response_mime_type="application/json", response_json_schema=schema,
                                            max_output_tokens=max_tokens, temperature=temperature,
                                            thinking_config=thinking)
@@ -48,14 +48,14 @@ class GoogleJsonModel:
 
         contents = [types.Part.from_bytes(data=p.data, mime_type="image/jpeg") if isinstance(p, Jpeg) else p.text
                     for p in parts]
-        for attempt in (0, 1):
+        while True:
             try:
                 r = await self.client.aio.models.generate_content(
                     model=self.model, contents=contents, config=self.config(schema, max_tokens, temperature))
                 break
             except errors.ClientError as e:
-                if attempt == 0 and self.thinking_off and "thinking" in str(e).lower():
-                    self.thinking_off = False  # this model cannot run without thinking
+                if e.code == 400 and self.thinking < 2:
+                    self.thinking += 1  # a model that does not take this thinking setting answers 400 without saying why
                     continue
                 raise ProviderError(f"{type(e).__name__}: {e}") from e
         return parse_json(r.text or "")

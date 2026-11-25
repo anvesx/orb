@@ -1,0 +1,2047 @@
+{
+ "about": "valid[]: specs that validate with no problems and repair to themselves. invalid[]: specs that fail validation; repaired is what repair() returns (null when the spec cannot be repaired). beats is the number of phrases orb will say.",
+ "valid": [
+  {
+   "name": "cache read path",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "cycle",
+   "beats": 3,
+   "spec": {
+    "layout": "cycle",
+    "nodes": [
+     {
+      "id": "plan",
+      "label": "Plan",
+      "shape": "pill",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "build",
+      "label": "Build",
+      "shape": "pill",
+      "tone": "accent",
+      "detail": ""
+     },
+     {
+      "id": "ship",
+      "label": "Ship",
+      "shape": "pill",
+      "tone": "good",
+      "detail": ""
+     },
+     {
+      "id": "learn",
+      "label": "Learn",
+      "shape": "pill",
+      "tone": "warn",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "plan",
+      "to": "build",
+      "label": ""
+     },
+     {
+      "from": "build",
+      "to": "ship",
+      "label": ""
+     },
+     {
+      "from": "ship",
+      "to": "learn",
+      "label": ""
+     },
+     {
+      "from": "learn",
+      "to": "plan",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "plan",
+       "build",
+       "plan>build"
+      ]
+     },
+     {
+      "reveals": [
+       "ship",
+       "build>ship"
+      ]
+     },
+     {
+      "reveals": [
+       "learn",
+       "ship>learn",
+       "learn>plan"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two nodes, no edges",
+   "beats": 2,
+   "spec": {
+    "layout": "column",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "note",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [],
+    "beats": [
+     {
+      "reveals": [
+       "a"
+      ]
+     },
+     {
+      "reveals": [
+       "b"
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "dangling edge",
+   "why": "an edge names a node that does not exist; it is dropped",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     },
+     {
+      "from": "cache",
+      "to": "ghost",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown id in a beat",
+   "why": "a beat reveals an id that is not a part; it is dropped",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req",
+       "nope"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "forgotten parts",
+   "why": "parts that no beat reveals join the last beat",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache"
+      ]
+     },
+     {
+      "reveals": []
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "req>cache",
+       "cache>db"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "part in two beats",
+   "why": "a part appears in the first beat that names it only",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache",
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db",
+       "cache"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "too few beats",
+   "why": "beats are padded with empty beats up to the number of phrases",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req",
+       "cache",
+       "db",
+       "req>cache",
+       "cache>db"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req",
+       "cache",
+       "db",
+       "req>cache",
+       "cache>db"
+      ]
+     },
+     {
+      "reveals": []
+     },
+     {
+      "reveals": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "too many beats",
+   "why": "extra beats are cut; their parts join the last kept beat",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache"
+      ]
+     },
+     {
+      "reveals": [
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "req",
+      "label": "Request",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "cache",
+      "label": "Cache",
+      "shape": "box",
+      "tone": "accent",
+      "detail": "hit: answer now"
+     },
+     {
+      "id": "db",
+      "label": "Database",
+      "shape": "drum",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "req",
+      "to": "cache",
+      "label": ""
+     },
+     {
+      "from": "cache",
+      "to": "db",
+      "label": "miss"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "req"
+      ]
+     },
+     {
+      "reveals": [
+       "cache",
+       "req>cache",
+       "db",
+       "cache>db"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "duplicate ids",
+   "why": "the second node with an id is renamed with a numeric suffix",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "a",
+      "label": "C",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "a2",
+      "label": "C",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b",
+       "a2"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "ids with the wrong characters",
+   "why": "ids are lowercased, other characters become underscores, and the id is cut to 12",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "Start Here",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "end-point-with-a-very-long-name",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "Start Here",
+      "to": "end-point-with-a-very-long-name",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "Start Here",
+       "end-point-with-a-very-long-name"
+      ]
+     },
+     {
+      "reveals": [
+       "Start Here>end-point-with-a-very-long-name"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "start_here",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "end_point_wi",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "start_here",
+      "to": "end_point_wi",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "start_here",
+       "end_point_wi"
+      ]
+     },
+     {
+      "reveals": [
+       "start_here>end_point_wi"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "long labels",
+   "why": "labels are cut to 4 words and 28 characters, details to 8 words",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "one two three four five six",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "abcdefghijklmnopqrstuvwxyz0123456789",
+      "shape": "box",
+      "tone": "plain",
+      "detail": "one two three four five six seven eight nine ten"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": "a very long label for an edge"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "one two three four",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "abcdefghijklmnopqrstuvwxyz01",
+      "shape": "box",
+      "tone": "plain",
+      "detail": "one two three four five six seven eight"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": "a very long label"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "empty label",
+   "why": "an empty label becomes the node's id",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [],
+    "beats": [
+     {
+      "reveals": [
+       "a"
+      ]
+     },
+     {
+      "reveals": [
+       "b"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "a",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [],
+    "beats": [
+     {
+      "reveals": [
+       "a"
+      ]
+     },
+     {
+      "reveals": [
+       "b"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "self and repeated edges",
+   "why": "an edge from a node to itself and a repeated edge are dropped",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "b",
+      "label": "again"
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "too many nodes",
+   "why": "nodes beyond 12 are cut, with the edges and beat entries that named them",
+   "beats": 3,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "n0",
+      "label": "Node 0",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n1",
+      "label": "Node 1",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n2",
+      "label": "Node 2",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n3",
+      "label": "Node 3",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n4",
+      "label": "Node 4",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n5",
+      "label": "Node 5",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n6",
+      "label": "Node 6",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n7",
+      "label": "Node 7",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n8",
+      "label": "Node 8",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n9",
+      "label": "Node 9",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n10",
+      "label": "Node 10",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n11",
+      "label": "Node 11",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n12",
+      "label": "Node 12",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n13",
+      "label": "Node 13",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "n0",
+      "to": "n1",
+      "label": ""
+     },
+     {
+      "from": "n12",
+      "to": "n13",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "n0",
+       "n1"
+      ]
+     },
+     {
+      "reveals": [
+       "n2",
+       "n3",
+       "n12",
+       "n13"
+      ]
+     },
+     {
+      "reveals": [
+       "n4",
+       "n5",
+       "n6",
+       "n7",
+       "n8",
+       "n9",
+       "n10",
+       "n11",
+       "n0>n1",
+       "n12>n13"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "n0",
+      "label": "Node 0",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n1",
+      "label": "Node 1",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n2",
+      "label": "Node 2",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n3",
+      "label": "Node 3",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n4",
+      "label": "Node 4",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n5",
+      "label": "Node 5",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n6",
+      "label": "Node 6",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n7",
+      "label": "Node 7",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n8",
+      "label": "Node 8",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n9",
+      "label": "Node 9",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n10",
+      "label": "Node 10",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "n11",
+      "label": "Node 11",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "n0",
+      "to": "n1",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "n0",
+       "n1"
+      ]
+     },
+     {
+      "reveals": [
+       "n2",
+       "n3"
+      ]
+     },
+     {
+      "reveals": [
+       "n4",
+       "n5",
+       "n6",
+       "n7",
+       "n8",
+       "n9",
+       "n10",
+       "n11",
+       "n0>n1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "no nodes",
+   "why": "nothing to draw: not repairable",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [],
+    "edges": [],
+    "beats": [
+     {
+      "reveals": []
+     },
+     {
+      "reveals": []
+     }
+    ]
+   },
+   "repaired": null
+  },
+  {
+   "name": "one node",
+   "why": "a diagram needs at least 2 nodes: not repairable",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [],
+    "beats": [
+     {
+      "reveals": [
+       "a"
+      ]
+     },
+     {
+      "reveals": []
+     }
+    ]
+   },
+   "repaired": null
+  },
+  {
+   "name": "too many edges",
+   "why": "edges beyond 16 are cut",
+   "beats": 2,
+   "spec": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "c",
+      "label": "C",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "d",
+      "label": "D",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "e",
+      "label": "E",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "f",
+      "label": "F",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "d",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "d",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "d",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "d",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "d",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "e",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "e",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "e",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "e",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "e",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "f",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "f",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "f",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "f",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "f",
+      "to": "e",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b",
+       "c",
+       "d",
+       "e",
+       "f"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b",
+       "a>c",
+       "a>d",
+       "a>e",
+       "a>f",
+       "b>a",
+       "b>c",
+       "b>d",
+       "b>e",
+       "b>f",
+       "c>a",
+       "c>b",
+       "c>d",
+       "c>e",
+       "c>f",
+       "d>a",
+       "d>b",
+       "d>c",
+       "d>e",
+       "d>f",
+       "e>a",
+       "e>b",
+       "e>c",
+       "e>d",
+       "e>f",
+       "f>a",
+       "f>b",
+       "f>c",
+       "f>d",
+       "f>e"
+      ]
+     }
+    ]
+   },
+   "repaired": {
+    "layout": "row",
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "b",
+      "label": "B",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "c",
+      "label": "C",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "d",
+      "label": "D",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "e",
+      "label": "E",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     },
+     {
+      "id": "f",
+      "label": "F",
+      "shape": "box",
+      "tone": "plain",
+      "detail": ""
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "a",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "c",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "b",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "a",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "b",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "d",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "e",
+      "label": ""
+     },
+     {
+      "from": "c",
+      "to": "f",
+      "label": ""
+     },
+     {
+      "from": "d",
+      "to": "a",
+      "label": ""
+     }
+    ],
+    "beats": [
+     {
+      "reveals": [
+       "a",
+       "b",
+       "c",
+       "d",
+       "e",
+       "f"
+      ]
+     },
+     {
+      "reveals": [
+       "a>b",
+       "a>c",
+       "a>d",
+       "a>e",
+       "a>f",
+       "b>a",
+       "b>c",
+       "b>d",
+       "b>e",
+       "b>f",
+       "c>a",
+       "c>b",
+       "c>d",
+       "c>e",
+       "c>f",
+       "d>a"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

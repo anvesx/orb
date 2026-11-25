@@ -133,6 +133,22 @@ def test_the_google_adapter_asks_for_json_with_the_schema_and_no_thinking():
     assert config.max_output_tokens == 50 and config.thinking_config.thinking_budget == 0
 
 
+def test_a_model_that_refuses_a_zero_thinking_budget_is_asked_again_with_the_minimal_level():
+    from google.genai import errors
+
+    class Refusing(FakeClient):
+        async def generate_content(self, *, model, contents, config):
+            if config.thinking_config is not None and config.thinking_config.thinking_budget == 0:
+                self.calls.append(config)
+                raise errors.ClientError(400, {"error": {"message": "Request contains an invalid argument."}})
+            return await super().generate_content(model=model, contents=contents, config=config)
+
+    client = Refusing('{"yes": true}')
+    model = GoogleJsonModel("gemini-x", client=client)
+    assert asyncio.run(model.ask([Text("hi")], {"type": "object"}, max_tokens=50, temperature=0)) == {"yes": True}
+    assert client.calls[-1][2].thinking_config.thinking_level.name == "MINIMAL" and model.thinking == 1
+
+
 def test_the_capabilities_are_listed_with_their_chosen_model():
     from orb_agent.server import create_app
     from orb_core.agent import SessionStore
