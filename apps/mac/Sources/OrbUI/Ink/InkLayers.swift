@@ -142,9 +142,10 @@ public final class InkLayers {
             let mask = penMask(shape, piece)
             mask.strokeEnd = to
             mask.add(basic("strokeEnd", from, to), forKey: "pen")
-        case .wipe:
-            let mask = wipeMask(shape)
-            let soft = min(12 / max(shape.bounds.width, 1), 0.3)
+        case .wipe, .write:
+            let slant: CGFloat = if case .write = piece.reveal { InkPiece.writeSlant } else { 0 }
+            let (mask, length) = wipeMask(shape, slant: slant)
+            let soft = min(12 / max(length, 1), 0.3)
             let shown: [NSNumber] = [1, NSNumber(value: Double(1 + soft))]
             let hidden: [NSNumber] = [NSNumber(value: Double(-soft)), 0]
             mask.locations = to == 1 ? shown : hidden
@@ -173,15 +174,21 @@ public final class InkLayers {
         return mask
     }
 
-    private func wipeMask(_ shape: CAShapeLayer) -> CAGradientLayer {
+    /// A gradient whose edges lean `slant` from upright, top ahead, spanning the bounds from the top-left corner to
+    /// the bottom-right; returns it with that span in points.
+    private func wipeMask(_ shape: CAShapeLayer, slant: CGFloat) -> (CAGradientLayer, CGFloat) {
         let mask = CAGradientLayer()
+        let size = shape.bounds.size
         mask.frame = shape.bounds
         mask.contentsScale = scale
         mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
-        mask.startPoint = CGPoint(x: 0, y: 0.5)
-        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        let length = size.width * cos(slant) + size.height * sin(slant)
+        let start = CGPoint(x: 0, y: slant == 0 ? size.height / 2 : size.height)
+        let end = CGPoint(x: start.x + length * cos(slant), y: start.y - length * sin(slant))
+        mask.startPoint = CGPoint(x: start.x / max(size.width, 1), y: start.y / max(size.height, 1))
+        mask.endPoint = CGPoint(x: end.x / max(size.width, 1), y: end.y / max(size.height, 1))
         shape.mask = mask
-        return mask
+        return (mask, length)
     }
 
     private static func quietly(_ body: () -> Void) {

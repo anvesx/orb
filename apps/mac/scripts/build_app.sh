@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build orb.app into apps/mac/build: the release binary, its frameworks, the icon and Info.plist, then sign it.
+# Build orb.app into apps/mac/build: the release binary, its frameworks, the fonts, the icon and Info.plist, then
+# sign it.
 #   scripts/build_app.sh          # build
 #   scripts/build_app.sh --open   # build, then open the app
 # It signs with the first "Apple Development" identity it finds, else ad hoc. An ad-hoc build changes its signature
@@ -16,6 +17,7 @@ cp "$BIN/orb" "$APP/Contents/MacOS/orb"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 for f in LiveKitWebRTC RustLiveKitFFI; do cp -R "$BIN/$f.framework" "$APP/Contents/Frameworks/"; done
 for b in "$BIN"/*.bundle; do cp -R "$b" "$APP/Contents/Resources/"; done
+cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/orb"
 
 ICONSET=$(mktemp -d)/orb.iconset

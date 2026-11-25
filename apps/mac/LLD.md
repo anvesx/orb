@@ -106,7 +106,8 @@ press with a modifier (Esc cancels).
 
 ## Bundle
 `scripts/build_app.sh` copies the release binary, `LiveKitWebRTC.framework` and `RustLiveKitFFI.framework` (with an
-rpath to `Contents/Frameworks`), the SwiftPM resource bundles, `Info.plist` and the icon (`scripts/make_icon.swift`),
+rpath to `Contents/Frameworks`), the SwiftPM resource bundles, the handwriting fonts (`Resources/Fonts`, registered at
+launch by `Fonts.register`), `Info.plist` and the icon (`scripts/make_icon.swift`),
 then signs the frameworks and the app. SwiftPM's resource accessor looks for bundles next to the app, not in
 `Contents/Resources`; only KeyboardShortcuts' recorder strings use one, so the app does not use its recorder view.
 

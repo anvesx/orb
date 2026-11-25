@@ -13,6 +13,8 @@ let out = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? ".buil
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
 let scale: CGFloat = 2
+try Fonts.register(at: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("../../Resources/Fonts").standardizedFileURL)
 let speak = InkColour(hex: 0xFF7A59)
 let marks: [Mark] = [.underline, .box, .circle, .marker]
 
@@ -50,11 +52,12 @@ struct Sheet {
         ctx.restoreGState()
     }
 
-    func label(_ text: String, at point: CGPoint, size: CGFloat = 13, bold: Bool = false) {
+    func label(_ text: String, at point: CGPoint, size: CGFloat = 13, bold: Bool = false,
+               colour: CGColor = CGColor(gray: 0.2, alpha: 1)) {
         let font = CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, size, nil)!
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.2, alpha: 1),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour,
         ]))
         ctx.textPosition = point
         CTLineDraw(line, ctx)
@@ -200,3 +203,4 @@ func filmSheet() throws {
 try marksSheet()
 try seedsSheet()
 try filmSheet()
+try fontsSheet()

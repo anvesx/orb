@@ -40,7 +40,7 @@ extension InkPiece.Reveal {
     public var easing: Easing {
         switch self {
         case .pen: .pen
-        case .wipe: .wipe
+        case .wipe, .write: .wipe
         case .fade, .pop: .linear
         }
     }
@@ -76,9 +76,29 @@ extension InkPiece {
             let b = outline.boundingBoxOfPath
             let shown = CGRect(x: b.minX - 1, y: b.minY - 1, width: (b.width + 1) * p, height: b.height + 2)
             return (outline.intersection(CGPath(rect: shown, transform: nil)), 1)
+        case .write:
+            return (outline.intersection(Self.slantedWipe(over: outline.boundingBoxOfPath, p)), 1)
         case .fade: return (outline, p)
         case .pop: return (outline, p > 0 ? 1 : 0)
         }
+    }
+
+    /// The slant of a written wipe's leading edge from upright, its top ahead of its foot like a hand moving right.
+    public static let writeSlant: CGFloat = 10 * .pi / 180
+
+    /// The part of `bounds` a slanted edge has passed `progress` of the way across.
+    static func slantedWipe(over bounds: CGRect, _ progress: CGFloat) -> CGPath {
+        let across = CGPoint(x: cos(writeSlant), y: -sin(writeSlant))
+        let along = across.perpendicular
+        let start = CGPoint(x: bounds.minX, y: bounds.maxY).dot(across)
+        let end = CGPoint(x: bounds.maxX, y: bounds.minY).dot(across)
+        let edge = across * (start + (end - start) * progress)
+        let far = (bounds.width + bounds.height) * 2 + 10
+        let shown = CGMutablePath()
+        shown.addLines(between: [edge + along * far, edge - along * far,
+                                 edge - along * far - across * far, edge + along * far - across * far])
+        shown.closeSubpath()
+        return shown
     }
 
     /// The widest the pen gets along this piece, for a reveal mask that must cover the whole stroke.

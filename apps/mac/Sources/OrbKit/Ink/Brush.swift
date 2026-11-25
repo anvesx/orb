@@ -3,13 +3,15 @@ import CoreGraphics
 /// What a piece is drawn with (drawing-engine.md section 5.3).
 public enum Brush: Equatable, Sendable {
     case pen, felt, highlighter, wash, paper, plate
+    /// Handwriting: glyph outlines filled solid (section 5.4).
+    case hand
 
     /// The pen's width in points, for the brushes that stroke a centreline.
     public var size: CGFloat? {
         switch self {
         case .pen: 3.2
         case .felt: 2.2
-        case .highlighter, .wash, .paper, .plate: nil
+        case .highlighter, .wash, .paper, .plate, .hand: nil
         }
     }
 
@@ -17,13 +19,13 @@ public enum Brush: Equatable, Sendable {
         switch self {
         case .pen: .pen
         case .felt: .felt
-        case .highlighter, .wash, .paper, .plate: nil
+        case .highlighter, .wash, .paper, .plate, .hand: nil
         }
     }
 
     public func alpha(on ground: Ground) -> CGFloat {
         switch self {
-        case .pen, .felt: 1
+        case .pen, .felt, .hand: 1
         case .highlighter: ground == .light ? 0.34 : 0.26
         case .wash: 0.14
         case .paper: 0.96

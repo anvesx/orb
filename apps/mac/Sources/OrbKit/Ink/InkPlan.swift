@@ -10,6 +10,8 @@ public struct InkPiece: Equatable, @unchecked Sendable {  // CGPath is immutable
     public enum Reveal: Equatable, Sendable {
         case pen(length: CGFloat)
         case wipe(width: CGFloat)
+        /// Words wiped in left to right behind a slanted edge, for longer the more letters there are.
+        case write(characters: Int)
         case fade
         case pop
     }
@@ -53,6 +55,7 @@ public struct Timing: Equatable, Sendable {
             let (duration, next): (TimeInterval, Double) = switch piece.reveal {
             case .pen(let length): (min(max(0.2 + Double(length) / 1100, 0.25), 1.1), 0.75)
             case .wipe: (0.35, 0.6)
+            case .write(let n): (min(max(0.3 + 0.028 * Double(n), 0.35), 1.4), 0.7)
             case .fade: (0.3, 0)
             case .pop: (0, 0)
             }

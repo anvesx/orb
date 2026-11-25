@@ -256,18 +256,27 @@ Units are points. Backing scale is applied only by the renderer (`contentsScale`
 - **Font: Kalam** (Indian Type Foundry, SIL OFL 1.1), weights 300/400/700. Chosen for: three real weights (a bold
   title without synthetic bolding), legibility at 13 to 16 pt, and Latin + Devanagari coverage (orb already hears
   Hinglish; Hindi in Devanagari is one setting away). Files in `apps/mac/Resources/Fonts/Kalam/` with `OFL.txt`; the
-  licence is listed in Settings → About. Caveat (OFL) is the runner-up; the gallery's font page compares both at 13,
-  16 and 22 pt on light and dark before DE-3 closes, and the choice is one constant.
+  licence is listed in Settings → About. Caveat (OFL, `apps/mac/Resources/Fonts/Caveat/`, one variable file 400…700)
+  is the runner-up; the choice is one constant, `Lettering.hand`.
+- **Choice confirmed in DE-3** from the gallery's `fonts.png` (both faces at 13, 15, 18 and 24 pt, 22 bold,
+  Devanagari, step numbers and digits, on the light, dark and photo grounds). Kalam stays, for three reasons seen on
+  the page. At the same point size Caveat is about two thirds of Kalam's size, so Caveat at 13 to 15 pt (node labels
+  after fitting, details, edge labels) is cramped where Kalam still reads. Kalam's bold is a visibly heavier pen;
+  Caveat's 700 is barely heavier than its 400, so a title would need a bigger size to stand out. Caveat has no
+  Devanagari, so a Hindi line falls back to the system's upright print face and the card stops looking handwritten;
+  Kalam writes both scripts in one hand. Against Kalam: its `1` is a single stroke that reads close to `I` ("I40"),
+  where Caveat's `1` is unambiguous; step numbers therefore go inside a drawn loop (`number`), not bare.
 - **Registration.** `Fonts.register(at: URL)` with `CTFontManagerRegisterFontsForURL(.process)`. The app passes its
   `Contents/Resources/Fonts`; tests and the gallery pass the repo folder. No `Bundle.module` (the SwiftPM accessor
   does not find bundles inside `Contents/Resources`, see apps/mac/LLD.md "Bundle").
-- **Text is ink.** Words are glyph outlines (`CTFontCreatePathForGlyph`) filled like strokes, so the gallery and the
-  live renderer share one path, and each glyph gets a seeded baseline wander (±0.6 pt) and rotation (±0.8°) so repeated
+- **Text is ink.** Words are glyph outlines (`CTFontCreatePathForGlyph`) filled like strokes with the `hand` brush, one
+  piece per wrapped line on the `words` layer (`Text.ink`), so the gallery and the live renderer share one path, and each glyph gets a seeded baseline wander (±0.6 pt) and rotation (±0.8°) so repeated
   letters do not look stamped. Missing glyphs fall back through the system cascade list.
 - **Measuring** uses the same `CTLine`, before layout, so boxes fit their real words (`Text.measure` is the `Measure`
   closure that layout takes).
-- **Reveal.** A left-to-right wipe: a gradient mask with a 12 pt soft edge, tilted 10°, over 0.3 s + 0.028 s per
-  character (0.35…1.4 s). Sizes: title 22 pt bold, node label 16 pt (13 minimum after fitting), detail and edge label
+- **Reveal.** A left-to-right wipe (`InkPiece.Reveal.write(characters:)`): a gradient mask with a 12 pt soft edge,
+  tilted 10° with its top ahead, over 0.3 s + 0.028 s per character of the line (0.35…1.4 s). A frozen frame cuts
+  at the same slanted edge, without the soft edge. Sizes: title 22 pt bold, node label 16 pt (13 minimum after fitting), detail and edge label
   13 pt, mark note 15 pt.
 
 ### 5.5 Pen timing (natural, before pacing)
@@ -470,7 +479,8 @@ partly revealed piece uses `Stroke.outline(upTo:)` instead) into PNGs:
 - `marks.png`: every style on three grounds (a light document, a dark editor, a photo; synthetic, or `--background`).
 - `cards.png`: every template with 3, 6 and 12 nodes, all tones and shapes.
 - `film.png`: one card at 25, 50, 75, 100 % of each beat; `timeline.json`: each piece's start and duration.
-- `fonts.png`: Kalam and Caveat at 13, 16, 22 pt on light and dark.
+- `fonts.png`: Kalam and Caveat at 13, 15, 18, 24 pt and 22 bold, Devanagari, step numbers and digits, a wrapped note,
+  on the three grounds; and one note frozen at five points of its wipe.
 - `seeds.png`: one mark with 12 seeds, to judge variety.
 It exits non-zero when any layout audit has problems, so it doubles as a check. Each ticket that touches ink attaches
 the gallery to its PR. `ORB_DRAW_DEMO=1` on the app replays the gallery's scenes on the real screen with a scripted
@@ -553,7 +563,7 @@ later Sentry or Datadog sink is one conformer behind the same calls; none is bui
 | `OrbUI/Ink/InkLayers.swift` (new) | plan + timings → layers; live and frozen |
 | `OrbApp/` | `CanvasRenderer` on `InkLayers` (`RoughMarkLayer` deleted), `ScreenFrame.busyGrid()` and `.luma(ring:)`, card flow in `MacScreen`, demo mode |
 | `OrbGallery/` (new target) | the gallery |
-| `apps/mac/Resources/Fonts/Kalam/` | fonts + `OFL.txt`; `scripts/build_app.sh` copies them |
+| `apps/mac/Resources/Fonts/` | `Kalam/` and `Caveat/`, each with its `OFL.txt`; `scripts/build_app.sh` copies them |
 | `orb_agent/providers/`, `prompts.py`, `sketch.py`, `ground.py`, `server.py` | section 9.3, 9.4 |
 | `orb_voice/screen_tools.py`, `orb_core/gemini.py` | tools v2, `SCREEN_RULES` |
 | `contracts/` | `canvas-ops.json` v2, `scene.schema.json`, `scene-examples.json` |
