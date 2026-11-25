@@ -173,4 +173,22 @@ func waitFor(_ ok: () -> Bool) async {
         await waitFor { m.canvas.annotations.isEmpty }
         #expect(m.canvas.annotations.isEmpty)
     }
+
+    @Test func orbsWordsAndSpeechPaceTheCardAndNoCardMeansIdle() async {
+        let m = model()
+        m.talkDown()
+        await waitFor { m.call.phase == .live }
+        transport.continuation?.yield(.agentState(.speaking))
+        transport.continuation?.yield(.orbWords(segment: "r1", chunk: "Sure, "))
+        await waitFor { m.captions.orb == "Sure, " }
+        #expect(m.reveals.isEmpty)
+        let beats = [PacerBeat(cue: "first the request", natural: ["a": Timing(start: 0, duration: 1)]),
+                     PacerBeat(cue: "then the cache", natural: ["b": Timing(start: 0, duration: 1)])]
+        m.cardReady(id: "c1", beats: beats)
+        #expect(m.reveals.map(\.beat) == [0])
+        transport.continuation?.yield(.orbWords(segment: "r1", chunk: "then the cache"))
+        await waitFor { m.reveals.count == 2 }
+        #expect(m.reveals.map(\.how) == [.cue, .cue])
+        #expect(m.pacer.waiting == 0)
+    }
 }

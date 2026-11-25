@@ -4,6 +4,7 @@ import Observation
 import os
 
 let trace = Logger(subsystem: "ai.anvesx.orb", category: "call")
+let drawLog = Logger(subsystem: "ai.anvesx.orb", category: "draw")
 
 /// The one model that the UI reads. It runs the call machine's effects and talks to the service, the voice
 /// transport and the context providers. The UI calls its intents only.
@@ -19,6 +20,11 @@ public final class AppModel {
     public private(set) var captions = Captions()
     /// What orb has drawn on the screen (screen-canvas.md section 4); the companion goes to its focus.
     public private(set) var canvas = CanvasState()
+    /// Where orb's words have got the card being drawn (drawing-engine.md section 8); idle while there is no card.
+    public private(set) var pacer = PacerState()
+    /// The beats of the current card to reveal, in order, with the time each starts.
+    public private(set) var reveals: [BeatReveal] = []
+    @ObservationIgnored var cardReadyAt: Date?
     /// "Preview · pricing.pdf": what orb last read on the screen in this call.
     public private(set) var seeing: String?
     /// Whether orb may capture the screen (nil: not asked yet).
@@ -295,17 +301,41 @@ public final class AppModel {
         after("canvas", .seconds(max(0, expires.timeIntervalSinceNow))) { $0.draw(.tick(.now)) }
     }
 
+    /// A card is laid out and its beats are ready to be paced to orb's words.
+    public func cardReady(id: String, beats: [PacerBeat]) {
+        reveals = []
+        cardReadyAt = .now
+        pace(.cardReady(id: id, beats: beats, at: .now))
+    }
+
+    func pace(_ event: PacerEvent) {
+        let (next, effects) = Pacer.reduce(pacer, event)
+        pacer = next
+        for case .reveal(let beat) in effects {
+            reveals.append(beat)
+            let sinceCard = Int((cardReadyAt.map { beat.at.timeIntervalSince($0) } ?? 0) * 1000)
+            let offset = beat.cueOffset.map { Int($0 * 1000) } ?? -1
+            drawLog.debug("draw.beat id=\(beat.card, privacy: .public) k=\(beat.beat) how=\(beat.how.rawValue, privacy: .public) ms=\(sinceCard) cueOffsetMs=\(offset)")
+        }
+        guard let deadline = pacer.deadline else { return cancel("pacer") }
+        after("pacer", .seconds(max(0, deadline.timeIntervalSinceNow))) { $0.pace(.tick(.now)) }
+    }
+
     func handle(_ event: VoiceEvent) {
         switch event {
         case .agentJoined: send(.agentJoined)
         case .agentState(let a):
             send(.agentState(a))
             draw(a == .speaking ? .orbSpeaking : .orbStopped(at: .now))
+            pace(a == .speaking ? .orbSpeaking(at: .now) : .orbStopped(at: .now))
         case .youSpeaking(let on):
             youSpeaking = on
             if on {
                 send(.youSpeaking)
-                if call.agent != .speaking { draw(.youSpoke) }  // the speakers' echo is not you
+                if call.agent != .speaking {  // the speakers' echo is not you
+                    draw(.youSpoke)
+                    pace(.youSpoke)
+                }
             }
         case .yourWords(let segment, let text, let final):
             trace.debug("you said (\(final ? "final" : "interim", privacy: .public)): \(text, privacy: .private)")
@@ -313,6 +343,7 @@ public final class AppModel {
         case .orbWords(let segment, let chunk):
             if segment != captions.orbSegment { trace.debug("orb starts a reply") }
             captions.orbWords(segment: segment, chunk: chunk)
+            pace(.orbWords(captions.orb, at: .now))
         case .bench(let e):
             bench(e)
         case .reconnecting: send(.reconnecting)
