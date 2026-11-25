@@ -125,9 +125,14 @@ struct FakeGrounder: Grounder {
     @Test func theSharedFixtureDecodesAndEncodesTheSame() throws {
         let data = try Data(contentsOf: Self.url)
         let contract = try JSONDecoder().decode(Contract.self, from: data)
-        #expect(contract.ops.map(\.op) == [.mark, .mark, .mark, .clear])
+        #expect(contract.ops.map(\.op) == [.mark, .mark, .mark, .mark, .explain, .revise, .erase, .erase, .undo])
         #expect(contract.ops[1].kind == .visual && contract.ops[1].style == .circle)
+        #expect(contract.ops[3].style == .connect && contract.ops[3].to == "Total" && contract.ops[3].toKind == .text)
+        #expect(contract.ops[4].beats?.count == 3 && contract.ops[4].layout == "row" && contract.ops[5].id == "c1")
         #expect(contract.answers[1] == .found(id: "a2", by: .sight, matches: 1, confidence: 0.9))
+        #expect(contract.answers[3] == .explaining(id: "c1", beats: 3) && contract.answers[4] == .revising(id: "c1"))
+        #expect(contract.answers[5] == .erased(2) && contract.answers[6] == .undone("erase m2"))
+        #expect(contract.answers[7].error?.contains("model key") == true)
         let raw = try JSONSerialization.jsonObject(with: data) as! [String: [[String: Any]]]
         for (op, json) in zip(contract.ops, raw["ops"]!) {
             let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(op)) as! [String: Any]
@@ -136,9 +141,19 @@ struct FakeGrounder: Grounder {
     }
 
     @Test func anOpOfAnotherVersionOrShapeIsRefused() {
+        #expect(CanvasOp.decode(#"{"v":1,"op":"mark","opId":"x"}"#) == nil)
         #expect(CanvasOp.decode(#"{"v":2,"op":"clear","opId":"x"}"#) == nil)
-        #expect(CanvasOp.decode(#"{"v":1,"op":"scribble","opId":"x"}"#) == nil)
-        #expect(CanvasOp.decode(#"{"v":1,"op":"clear","opId":"x"}"#)?.op == .clear)
+        #expect(CanvasOp.decode(#"{"v":2,"op":"erase","opId":"x","id":"all"}"#)?.op == .erase)
+    }
+
+    @Test func everyMarkStyleOfTheVocabularyDecodesAndTheOldFourKeepTheirDrawing() {
+        let names = ["underline", "box", "marker", "circle", "strike", "arrow", "connect", "number", "check", "cross",
+                     "frame", "spotlight"]
+        for name in names {
+            let op = CanvasOp.decode(#"{"v":2,"op":"mark","opId":"x","style":""# + name + #""}"#)
+            #expect(op?.style?.rawValue == name)
+        }
+        #expect(MarkStyle.circle.drawn == .circle && MarkStyle.spotlight.drawn == nil)
     }
 }
 

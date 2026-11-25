@@ -121,14 +121,20 @@ func waitFor(_ ok: () -> Bool) async {
         let read = await transport.served[ScreenRPC.read]!("{}")
         #expect(read.contains("\"app\":\"Preview\"") && m.seeing == "Preview · pricing.pdf")
         let marked = await transport.served[CanvasOp.method]!(
-            #"{"v":1,"op":"mark","opId":"a1","target":"third of March","kind":"text","style":"box","note":"date"}"#)
+            #"{"v":2,"op":"mark","opId":"a1","target":"third of March","kind":"text","style":"box","note":"date"}"#)
         #expect(marked == #"{"by":"text","found":true,"id":"a1","matches":1}"#)
         #expect(screen.asked == [Target("third of March", kind: .text)])
         #expect(m.canvas.focus?.kind == .mark(.box) && m.canvas.focus?.note == "date")
         screen.grounded = .notFound("\"refund policy\" is not on the screen.")
-        let missed = await transport.served[CanvasOp.method]!(#"{"v":1,"op":"mark","opId":"a2","target":"refund policy","kind":"text"}"#)
+        let missed = await transport.served[CanvasOp.method]!(#"{"v":2,"op":"mark","opId":"a2","target":"refund policy","kind":"text"}"#)
         #expect(missed.contains("\"found\":false") && m.canvas.annotations.count == 1)
-        #expect(await transport.served[CanvasOp.method]!(#"{"v":1,"op":"clear","opId":"a3"}"#) == #"{"cleared":1}"#)
+        #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"erase","opId":"a3","id":"all"}"#) == #"{"erased":1}"#)
+        for op in [#"{"v":2,"op":"explain","opId":"b1","about":"a","title":"t","beats":["x y","z w"]}"#,
+                   #"{"v":2,"op":"revise","opId":"b2","id":"c1","change":"c"}"#, #"{"v":2,"op":"undo","opId":"b3"}"#,
+                   #"{"v":2,"op":"erase","opId":"b4","id":"m1"}"#,
+                   #"{"v":2,"op":"mark","opId":"b5","target":"robot","kind":"visual","style":"spotlight"}"#] {
+            #expect(await transport.served[CanvasOp.method]!(op).contains("\"error\""))
+        }
         #expect(await transport.served[CanvasOp.method]!("nonsense").contains("did not understand"))
         m.hangUp()
         await waitFor { screen.fed == [true, false] }
@@ -141,7 +147,7 @@ func waitFor(_ ok: () -> Bool) async {
         await waitFor { transport.served.count == 2 }
         #expect(transport.screens == 0 && screen.fed.isEmpty)
         #expect(await transport.served[ScreenRPC.read]!("{}").contains("turned off screen sharing"))
-        #expect(await transport.served[CanvasOp.method]!(#"{"v":1,"op":"clear","opId":"x"}"#).contains("turned off screen sharing"))
+        #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"undo","opId":"x"}"#).contains("turned off screen sharing"))
     }
 
     @Test func withoutThePermissionTheCallGoesOnWithVoiceOnly() async {
@@ -156,7 +162,7 @@ func waitFor(_ ok: () -> Bool) async {
         let m = model()
         m.talkDown()
         await waitFor { transport.served.count == 2 }
-        _ = await transport.served[CanvasOp.method]!(#"{"v":1,"op":"mark","opId":"a1","target":"robot","kind":"visual","style":"circle"}"#)
+        _ = await transport.served[CanvasOp.method]!(#"{"v":2,"op":"mark","opId":"a1","target":"robot","kind":"visual","style":"circle"}"#)
         #expect(m.canvas.annotations.count == 1)
         transport.continuation?.yield(.agentState(.speaking))
         transport.continuation?.yield(.youSpeaking(true))

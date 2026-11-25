@@ -47,7 +47,7 @@ def run(coro):
 
 def test_the_tools_are_gemini_function_tools():
     tools = ScreenTools(Room(Local()), "s1")
-    assert [t.id for t in tools.tools()] == ["read_screen", "mark", "clear_marks"]
+    assert [t.id for t in tools.tools()] == ["read_screen", "mark", "explain", "revise", "erase", "undo"]
 
 
 def test_read_screen_asks_the_app_and_returns_its_answer():
@@ -57,24 +57,65 @@ def test_read_screen_asks_the_app_and_returns_its_answer():
     assert local.calls == [("mac-7", screen_tools.READ, {}, screen_tools.TIMEOUT)]  # the app, never the agent
 
 
-def test_mark_and_clear_send_ops_of_the_wire_format():
+def test_every_tool_sends_the_op_of_the_shared_fixture():
     local = Local(answer='{"found": true}')
     tools = ScreenTools(Room(local), "s1")
     run(tool(tools, "mark")(target="2 Related Work", kind="text", style="box", note="section"))
-    run(tool(tools, "clear_marks")())
+    run(tool(tools, "mark")(target="the blue robot", kind="visual", style="circle"))
+    run(tool(tools, "mark")(target="the Export button", kind="ui", style="underline", note="here"))
+    run(tool(tools, "mark")(target="Price", kind="text", style="connect", to="Total", to_kind="text"))
+    run(tool(tools, "explain")(about="how a read goes through the cache", title="Read path",
+                               beats=["a request comes in", "the cache answers hits", "misses go to the database"],
+                               layout="row"))
+    run(tool(tools, "revise")(id="c1", change="put a CDN before the cache"))
+    run(tool(tools, "erase")(id="m2"))
+    run(tool(tools, "erase")(id="all"))
+    run(tool(tools, "undo")())
     sent = [c[2] for c in local.calls]
     assert {c[1] for c in local.calls} == {screen_tools.CANVAS}
-    fixture = CONTRACT["ops"]
     assert [{k: v for k, v in op.items() if k != "opId"} for op in sent] == \
-        [{k: v for k, v in fixture[i].items() if k != "opId"} for i in (0, 3)]
-    assert len({op["opId"] for op in sent}) == 2  # each op its own id: a retry draws once
+        [{k: v for k, v in op.items() if k != "opId"} for op in CONTRACT["ops"]]
+    assert len({op["opId"] for op in sent}) == len(sent)  # each op its own id: a retry draws once
 
 
 def test_the_contract_fixture_has_the_shapes_the_tools_send():
+    fields = {"v", "op", "opId", "target", "kind", "style", "to", "toKind", "note", "about", "title", "beats",
+              "layout", "id", "change"}
     for op in CONTRACT["ops"]:
-        assert set(op) <= {"v", "op", "opId", "target", "kind", "style", "note"} and op["v"] == 1
+        assert set(op) <= fields and op["v"] == 2
         if op["op"] == "mark":
             assert op["kind"] in get_args(screen_tools.Kind) and op["style"] in get_args(screen_tools.Style)
+            assert ("to" in op) == (op["style"] == "connect")
+            assert op.get("toKind", "text") in get_args(screen_tools.Kind)
+    assert {op["op"] for op in CONTRACT["ops"]} == {"mark", "explain", "revise", "erase", "undo"}
+    assert len(get_args(screen_tools.Style)) == 12
+
+
+def test_a_started_explain_tells_gemini_to_say_the_beats_in_order():
+    local = Local(answer='{"started": true, "id": "c1", "beats": 3}')
+    out = json.loads(run(tool(ScreenTools(Room(local), "s1"), "explain")(
+        about="a read", title="Read", beats=["a request comes in", "the cache answers"])))
+    assert out["started"] is True and out["id"] == "c1" and "in order" in out["say"]
+    failed = Local(answer='{"error": "Explanations need a model key in the agent service."}')
+    out = json.loads(run(tool(ScreenTools(Room(failed), "s1"), "explain")(
+        about="a read", title="Read", beats=["a request comes in", "the cache answers"])))
+    assert "say" not in out and "model key" in out["error"]
+
+
+def test_bad_arguments_are_a_sentence_and_send_nothing():
+    local = Local(answer="{}")
+    tools = ScreenTools(Room(local), "s1")
+    for out in (run(tool(tools, "mark")(target="Price", kind="text", style="connect")),
+                run(tool(tools, "explain")(about="a read", title="Read", beats=["only one"])),
+                run(tool(tools, "explain")(about="a read", title="Read", beats=[f"beat {i}" for i in range(7)]))):
+        assert json.loads(out)["error"]
+    assert local.calls == []
+
+
+def test_to_is_sent_only_for_connect():
+    local = Local(answer="{}")
+    run(tool(ScreenTools(Room(local), "s1"), "mark")(target="Price", kind="text", style="box", to="Total"))
+    assert "to" not in local.calls[0][2] and "toKind" not in local.calls[0][2]
 
 
 def test_no_app_in_the_room_is_a_sentence_not_an_error():
@@ -98,3 +139,10 @@ def test_each_answer_is_reported_to_the_bench():
     bench = type("B", (), {"send": lambda self, kind, **d: sent.append((kind, d["method"]))})()
     run(tool(ScreenTools(Room(Local(answer="{}")), "s1", bench), "read_screen")())
     assert sent == [("screen_tool", screen_tools.READ)]
+
+
+def test_screen_rules_name_the_tools_and_the_beat_discipline():
+    from orb_core.gemini import SCREEN_RULES
+    for word in ("explain", "revise", "erase", "undo", "in that order", "mark"):
+        assert word in SCREEN_RULES
+    assert "clear_marks" not in SCREEN_RULES

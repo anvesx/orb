@@ -262,20 +262,27 @@ public final class AppModel {
         guard let screen, settings.screen else { return CanvasAnswer.failed(Self.screenOff).json }
         guard let op = CanvasOp.decode(payload) else { return CanvasAnswer.failed("orb did not understand the op.").json }
         switch op.op {
-        case .clear:
+        case .erase:
+            guard op.id == "all" else { return CanvasAnswer.failed("Erasing one mark by id is not available yet.").json }
             let n = canvas.annotations.count
             draw(.clear)
-            return CanvasAnswer.cleared(n).json
+            return CanvasAnswer.erased(n).json
+        case .explain, .revise, .undo:
+            return CanvasAnswer.failed("Drawing diagrams and undo are not available yet.").json
         case .mark:
             guard let what = op.target, !what.isEmpty, let kind = op.kind else {
                 return CanvasAnswer.failed("A mark needs a target and its kind.").json
+            }
+            let style = op.style ?? .underline
+            guard let drawn = style.drawn else {
+                return CanvasAnswer.failed("orb can't draw a \(style.rawValue) mark yet. Use underline, box, marker or circle.").json
             }
             switch await screen.ground(Target(what, kind: kind)) {
             case .notFound(let why):
                 return CanvasAnswer.notFound(why).json
             case .found(let anchor, let by, let matches, let confidence):
                 guard call.phase == .live else { return CanvasAnswer.notFound("The call ended.").json }
-                let mark = Annotation(id: op.opId, kind: .mark(op.style ?? .underline), anchor: anchor, note: op.note ?? "")
+                let mark = Annotation(id: op.opId, kind: .mark(drawn), anchor: anchor, note: op.note ?? "")
                 draw(.add(mark, opID: op.opId, at: .now))
                 return CanvasAnswer.found(id: op.opId, by: by, matches: matches, confidence: confidence).json
             }

@@ -20,7 +20,10 @@ log = logging.getLogger("orb.voice")
 READ = "orb.screen.read"
 CANVAS = "orb.canvas"
 Kind = Literal["text", "ui", "visual"]
-Style = Literal["underline", "box", "marker", "circle"]
+Style = Literal["underline", "box", "marker", "circle", "strike", "arrow", "connect", "number", "check", "cross",
+                "frame", "spotlight"]
+Layout = Literal["auto", "row", "column", "grid", "cycle", "hub", "tree"]
+MAX_BEATS = 6
 TIMEOUT = 9.0  # the app's own budgets end first (sight 6 s); this only catches an app that is gone
 NOT_SHARED = "The person's screen is not shared in this call: no orb app is in the room."
 
@@ -68,7 +71,8 @@ class ScreenTools:
             return await self.call(READ, {})
 
         @function_tool(name="mark")
-        async def mark(target: str, kind: Kind, style: Style = "underline", note: str = "") -> str:
+        async def mark(target: str, kind: Kind, style: Style = "underline", note: str = "", to: str = "",
+                       to_kind: Kind = "text") -> str:
             """Draw on the person's screen by hand, as a teacher would with a pen, while you talk about it. orb finds
             the target itself: never give coordinates.
 
@@ -78,19 +82,76 @@ class ScreenTools:
                 kind: "text" for words on the screen, "ui" for a button, menu, field or tab, "visual" for a picture,
                     an icon or a part of a figure.
                 style: "underline" for a phrase, "box" for a number, a name or a short block, "marker" for a sentence
-                    to read, "circle" for a thing or a picture.
-                note: a very short label shown next to the mark, or empty.
+                    to read, "circle" for a thing or a picture, "strike" for words that are wrong or old, "arrow" for
+                    "this one", "connect" for "this goes with that" (give `to`), "number" for step 1, 2, 3 (note is
+                    the digit), "check" or "cross" for right or wrong, "frame" for an area such as a panel,
+                    "spotlight" to dim everything but the target.
+                note: a very short label written next to the mark, or empty.
+                to: only for style "connect": the second thing, described like target.
+                to_kind: the kind of `to`.
             """
-            return await self.call(CANVAS, canvas_op("mark", target=target, kind=kind, style=style, note=note))
+            fields = {"target": target, "kind": kind, "style": style, "note": note}
+            if style == "connect":
+                if not to:
+                    return json.dumps({"error": "A connect mark needs a second target in `to`."})
+                fields |= {"to": to, "toKind": to_kind}
+            return await self.call(CANVAS, canvas_op("mark", **fields))
 
-        @function_tool(name="clear_marks")
-        async def clear_marks() -> str:
-            """Remove every mark orb drew on the screen."""
-            return await self.call(CANVAS, canvas_op("clear"))
+        @function_tool(name="explain")
+        async def explain(about: str, title: str, beats: list[str], layout: Layout = "auto") -> str:
+            """Draw a small diagram on the person's screen while you explain a flow, a structure or a comparison. Call
+            it first, then say the beats in order, in those words: each phrase you say draws its part.
 
-        return [read_screen, mark, clear_marks]
+            Args:
+                about: what to explain, one sentence.
+                title: 1 to 4 words.
+                beats: 2 to 6 phrases of 2 to 5 words, in the order you will say them.
+                layout: "row", "column", "grid", "cycle", "hub" or "tree" as a hint, or "auto".
+            """
+            if not 2 <= len(beats) <= MAX_BEATS:
+                return json.dumps({"error": f"An explanation needs 2 to {MAX_BEATS} beats."})
+            out = await self.call(CANVAS, canvas_op("explain", about=about, title=title, beats=beats, layout=layout))
+            return with_say(out)
+
+        @function_tool(name="revise")
+        async def revise(id: str, change: str) -> str:
+            """Change a diagram you already drew.
+
+            Args:
+                id: the diagram's id from explain.
+                change: the change in words ("put a CDN before the cache").
+            """
+            return await self.call(CANVAS, canvas_op("revise", id=id, change=change))
+
+        @function_tool(name="erase")
+        async def erase(id: str) -> str:
+            """Remove something you drew.
+
+            Args:
+                id: the id of a mark or diagram, "last" for the newest, or "all" for everything.
+            """
+            return await self.call(CANVAS, canvas_op("erase", id=id))
+
+        @function_tool(name="undo")
+        async def undo() -> str:
+            """Undo the last change to what you drew."""
+            return await self.call(CANVAS, canvas_op("undo"))
+
+        return [read_screen, mark, explain, revise, erase, undo]
+
+
+def with_say(answer: str) -> str:
+    """A started explain also tells Gemini to speak the beats it gave."""
+    try:
+        out = json.loads(answer)
+    except ValueError:
+        return answer
+    if isinstance(out, dict) and out.get("started"):
+        out["say"] = "Say the beats in order, in those words."
+        return json.dumps(out)
+    return answer
 
 
 def canvas_op(op: str, **fields) -> dict:
     """An op of the canvas wire format (contracts/canvas-ops.json); the id makes a retried call draw once."""
-    return {"v": 1, "op": op, "opId": uuid.uuid4().hex[:8], **fields}
+    return {"v": 2, "op": op, "opId": uuid.uuid4().hex[:8], **fields}

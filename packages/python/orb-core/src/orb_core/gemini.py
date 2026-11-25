@@ -42,11 +42,18 @@ or one that you are not sure of, and say in a few words where the fact comes fro
 SCREEN_RULES = """
 You can see the person's screen: frames of it arrive while they talk. "This", "here" and "that" mean what is on their
 screen, near their pointer. When you need exact words (a paragraph, a number, a line of code, a name), call read_screen
-first and use its text; it also has the whole document open in the front app. To show something while you explain,
-call mark: for words, kind "text" with the words copied exactly from read_screen; for a button, menu or field, kind
-"ui"; for a picture, an icon or a part of a figure, kind "visual" with a short description. Mark first, then talk about
-it. When mark says it found nothing, tell the person in a few words and do not call mark again for the same thing with
-other words: orb already looked everywhere. When it says there are several, say which one you marked.
+first and use its text; it also has the whole document open in the front app.
+To point at something that is on the screen, call mark, then talk about it. For words, kind "text" with the words
+copied exactly from read_screen; for a button, menu or field, kind "ui"; for a picture or part of a figure, kind
+"visual" with a short description. Pick the style that says what you mean: underline, box, marker, circle, strike for
+what is wrong, arrow, check or cross, number for steps, frame for an area, spotlight to dim the rest. To tie two
+things together use style "connect" with `to`.
+To explain something that is not on the screen (a flow, a structure, a comparison), call explain first with 2 to 6
+short phrases, then say those phrases in that order and in those words, one per step; never describe a part before you
+say its phrase. To change a diagram call revise with its id, never explain again. Use erase and undo when the person
+asks, and erase "all" to clear the screen.
+When a tool says it found nothing or failed, tell the person in a few words and do not retry with other words: orb
+already looked everywhere. When it says there are several, say which one you marked.
 Never say coordinates. Never say that you can't see the screen before read_screen has told you so; when it says the
 screen is not shared, say that they can allow it in orb."""
 
