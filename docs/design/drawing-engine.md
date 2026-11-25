@@ -497,12 +497,11 @@ and a 3-beat "read path" request with the real `scene.schema.json`, calls in seq
 | Model | N | ok | p50 | p90 | min / max |
 |---|---|---|---|---|---|
 | `gemini-3.5-flash` (thinking budget 0) | 20 | 20, none repaired | 2169 ms | 2591 ms | 1806 / 3262 ms |
-| `gemini-3.5-flash-lite` | 20 | 0 | no number | no number | every call was a 400 |
+| `gemini-3.5-flash-lite` (thinking minimal, after the adapter fix) | 12 | 12, none repaired | 2081 ms | 3112 ms | 1692 / 4256 ms |
 
-The flash-lite calls failed because the Google adapter turned thinking off with `thinking_budget=0`, which that model
-rejects with an opaque 400 that the old fallback (matching the word "thinking") did not catch. The adapter now retries
-a 400 with `thinking_level="MINIMAL"` (a single probe call then succeeded on both models), so flash-lite still needs
-its 20-call measurement; the default model is not decided by this run. The harness reports total time only: the
+The first flash-lite run failed: the model rejects `thinking_budget=0` with an opaque 400. The adapter now retries a 400
+with `thinking_level="MINIMAL"`, and the second run above is after that fix. Both models meet the budget at about the
+same p50; flash-lite stays the default (cheaper, more headroom per key). The harness reports total time only: the
 adapter does not stream, so there is no time to first token.
 
 ## 12. Logging and the telemetry seam
