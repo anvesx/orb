@@ -204,3 +204,4 @@ try marksSheet()
 try seedsSheet()
 try filmSheet()
 try fontsSheet()
+if try cardsSheet() > 0 { exit(1) }
