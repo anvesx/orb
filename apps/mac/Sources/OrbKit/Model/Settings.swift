@@ -3,8 +3,10 @@ import Foundation
 /// What the person chose in Settings. Saved in UserDefaults as one JSON value.
 public struct Settings: Codable, Equatable, Sendable {
     public var serviceURL = "http://127.0.0.1:8100"
-    public var geminiModel: String?
-    public var geminiVoice: String?
+    /// The voice model and the voice, by the ids the agent service lists (any provider).
+    public var voiceModel: String?
+    public var voice: String?
+    public var accent = Accent.ember
     public var personas = false
     /// Google Search. A new key: the old "search" was off by default and saved as off.
     public var webSearch = true
@@ -20,8 +22,11 @@ public struct Settings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Settings()
         serviceURL = try c.decodeIfPresent(String.self, forKey: .serviceURL) ?? d.serviceURL
-        geminiModel = try c.decodeIfPresent(String.self, forKey: .geminiModel)
-        geminiVoice = try c.decodeIfPresent(String.self, forKey: .geminiVoice)
+        let old = try decoder.container(keyedBy: OldKeys.self)  // saved before the names were provider-neutral
+        voiceModel = try c.decodeIfPresent(String.self, forKey: .voiceModel)
+            ?? old.decodeIfPresent(String.self, forKey: .geminiModel)
+        voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? old.decodeIfPresent(String.self, forKey: .geminiVoice)
+        accent = (try? c.decodeIfPresent(Accent.self, forKey: .accent)) ?? d.accent
         personas = try c.decodeIfPresent(Bool.self, forKey: .personas) ?? d.personas
         webSearch = try c.decodeIfPresent(Bool.self, forKey: .webSearch) ?? d.webSearch
         screen = try c.decodeIfPresent(Bool.self, forKey: .screen) ?? d.screen
@@ -30,6 +35,8 @@ public struct Settings: Codable, Equatable, Sendable {
         idleMinutes = try c.decodeIfPresent(Double.self, forKey: .idleMinutes) ?? d.idleMinutes
         doubleTapOption = try c.decodeIfPresent(Bool.self, forKey: .doubleTapOption) ?? d.doubleTapOption
     }
+
+    enum OldKeys: String, CodingKey { case geminiModel, geminiVoice }
 
     static let key = "orb.settings"
 
@@ -44,7 +51,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var serviceBase: URL { URL(string: serviceURL) ?? URL(string: Settings().serviceURL)! }
 
     public var config: SessionConfig {
-        SessionConfig(geminiModel: geminiModel, geminiVoice: geminiVoice, geminiPersonas: personas, geminiSearch: webSearch,
+        SessionConfig(geminiModel: voiceModel, geminiVoice: voice, geminiPersonas: personas, geminiSearch: webSearch,
                       geminiScreen: screen)
     }
 }

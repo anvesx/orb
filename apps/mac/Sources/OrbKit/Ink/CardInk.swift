@@ -19,6 +19,13 @@ public enum CardInk {
                                              accent: InkColour(hex: 0xE0592A), good: InkColour(hex: 0x2E9A5A),
                                              warn: InkColour(hex: 0xC93C3C))
 
+        /// The standard palette with the accent's paper shade.
+        public static func with(_ accent: Accent) -> Palette {
+            var p = standard
+            p.accent = InkColour(hex: accent.onPaper)
+            return p
+        }
+
         func colour(_ tone: DiagramSpec.Tone) -> InkColour {
             switch tone {
             case .plain: ink

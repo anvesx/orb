@@ -35,6 +35,8 @@ public final class AppModel {
     public private(set) var sessionID: String?
     public private(set) var serviceUp: Bool?
     public private(set) var gemini: GeminiOptions?
+    /// The voices the service offers, for the voice picker.
+    public private(set) var voices: VoiceCatalog?
     public private(set) var youSpeaking = false
     /// When you last stopped speaking, until orb's reply starts: the person's side of each turn's wait.
     public private(set) var youStoppedAt: Date?
@@ -90,8 +92,14 @@ public final class AppModel {
             let api = self.api
             serviceUp = (try? await api.health()) ?? false
             gemini = try? await api.gemini()
+            if let catalog = try? await api.voices(), !catalog.voices.isEmpty { voices = catalog }
             if let screen { screenAllowed = await screen.allowed(ask: false) }
         }
+    }
+
+    /// A voice's sample WAV, or nil when the service can't make one.
+    public func sample(_ voice: VoiceInfo) async -> Data? {
+        try? await api.voiceSample(voice)
     }
 
     /// Polls the session's state every 0.7 s while `on` (the web page's rate on this machine).

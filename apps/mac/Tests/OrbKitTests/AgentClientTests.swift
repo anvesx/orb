@@ -50,6 +50,17 @@ final class Stub: URLProtocol, @unchecked Sendable {
         #expect(((body["sources"] as! [[String: Any]])[0]["kind"]) as? String == "markdown")
     }
 
+    @Test func theVoicesComeWithToneGenderAndASample() async throws {
+        Stub.answers["GET /v1/voices"] = (200, #"{"provider": "gemini", "default": "Kore", "voices": [{"id": "Kore", "name": "Kore", "tone": "Firm", "gender": "female", "sample": "/v1/voices/Kore/sample"}, {"id": "Puck", "name": "Puck", "tone": "Upbeat", "gender": "male", "sample": "/v1/voices/Puck/sample"}]}"#)
+        Stub.answers["GET /v1/voices/Kore/sample"] = (200, "RIFF")
+        let client = Stub.client()
+        let catalog = try await client.voices()
+        #expect(catalog.defaultVoice == "Kore" && catalog.voices.map(\.id) == ["Kore", "Puck"])
+        #expect(catalog.voices[1] == VoiceInfo(id: "Puck", name: "Puck", tone: "Upbeat", gender: .male,
+                                               sample: "/v1/voices/Puck/sample"))
+        #expect(try await client.voiceSample(catalog.voices[0]) == Data("RIFF".utf8))
+    }
+
     @Test func noSourcesSendsNoSourcesField() async throws {
         Stub.answers["POST /v1/sessions"] = (201, #"{"id": "s2", "topic": "Open discussion", "sources": []}"#)
         _ = try await Stub.client().createSession(topic: "Open discussion", config: SessionConfig(), sources: [])

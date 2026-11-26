@@ -12,12 +12,13 @@ public struct CompanionView: View {
 
     public var body: some View {
         let mood = Mood(model.call, youSpeaking: model.youSpeaking)
+        let tint = mood.tint(model.settings.accent)
         HStack(alignment: .top, spacing: 8) {
             ZStack {
-                LevelRing(mood: mood, levels: model.levels)
+                LevelRing(mood: mood, tint: tint, levels: model.levels)
                 OrbView(mood: mood) { [levels = model.levels] in mood == .speaking ? levels.orb : levels.you }
                     .frame(width: 28, height: 28)
-                    .shadow(color: mood.tint.opacity(0.6), radius: 6)
+                    .shadow(color: tint.opacity(0.6), radius: 6)
             }
             .frame(width: 40, height: 40)
             if let label = model.canvas.focus?.note, !label.isEmpty {
@@ -40,7 +41,7 @@ public struct CompanionView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Theme.canvas.opacity(0.92)))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(mood.tint.opacity(0.5), lineWidth: 0.5))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.5), lineWidth: 0.5))
                     .transition(.opacity)
             }
         }
@@ -62,6 +63,7 @@ public struct CompanionView: View {
 /// A ring that grows with the level of whoever speaks.
 struct LevelRing: View {
     var mood: Mood
+    var tint: Color
     var levels: AudioLevels
     @State private var smoother = Smoother()  // a reference: it steps each frame without a state update
 
@@ -69,7 +71,7 @@ struct LevelRing: View {
         TimelineView(.animation(paused: mood != .listening && mood != .speaking)) { _ in
             let level = CGFloat(smoother.value.step(mood == .speaking ? levels.orb : levels.you))
             Circle()
-                .strokeBorder(mood.tint, lineWidth: 1.5)
+                .strokeBorder(tint, lineWidth: 1.5)
                 .scaleEffect(0.75 + 0.35 * level)
                 .opacity(0.25 + 0.75 * level)
         }

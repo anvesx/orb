@@ -162,6 +162,10 @@ func filmSheet() throws {
     print("wrote \(out.appendingPathComponent("timeline.json").path)")
 }
 
+if CommandLine.arguments.contains("notch") {
+    try await notchSheets()
+    exit(0)
+}
 try marksSheet()
 try seedsSheet()
 try filmSheet()

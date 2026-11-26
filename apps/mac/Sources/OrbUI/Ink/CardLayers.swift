@@ -23,10 +23,13 @@ public final class CardLayers {
     var beats: [CALayer] = []
     var beatEnds: [Int: CFTimeInterval] = [:]
     var shown = 0
+    let palette: CardInk.Palette
 
     /// `display`: the frame of the display it is drawn on, in global points.
-    public init(id: String, card: Card, paper: CGRect, display: CGRect, scale: CGFloat) {
+    public init(id: String, card: Card, paper: CGRect, display: CGRect, scale: CGFloat,
+                palette: CardInk.Palette = .standard) {
         self.id = id
+        self.palette = palette
         self.card = card
         self.paper = paper
         self.scale = scale
@@ -131,15 +134,15 @@ public final class CardLayers {
     // MARK: - Plans
 
     func titlePlan(_ card: Card) -> InkPlan {
-        guard let layout = card.layout(on: paper) else { return CardInk.pending(card.title, paper: paper, card: id) }
-        let plan = CardInk.plan(layout, card: id)
+        guard let layout = card.layout(on: paper) else { return CardInk.pending(card.title, paper: paper, card: id, palette: palette) }
+        let plan = CardInk.plan(layout, card: id, palette: palette)
         return InkPlan(pieces: plan.pieces.filter { $0.part == "\(id)/title" })
     }
 
     /// The diagram's ink, by part.
     func replan(_ card: Card) {
         guard let layout = card.layout(on: paper) else { return }
-        let plan = CardInk.plan(layout, card: id)
+        let plan = CardInk.plan(layout, card: id, palette: palette)
         let prefix = "\(id)/"
         plans = Dictionary(grouping: plan.pieces.filter { $0.part != "\(id)/title" }) { String($0.part.dropFirst(prefix.count)) }
             .mapValues { InkPlan(pieces: $0) }

@@ -80,6 +80,33 @@ public struct GeminiOptions: Decodable, Equatable, Sendable {
     }
 }
 
+/// The voices orb can speak with (`GET /v1/voices`, notch-ui.md section 5), from whichever provider the service uses.
+public struct VoiceCatalog: Decodable, Equatable, Sendable {
+    public var provider: String
+    public var defaultVoice: String
+    public var voices: [VoiceInfo]
+
+    public init(provider: String = "", defaultVoice: String = "", voices: [VoiceInfo] = []) {
+        (self.provider, self.defaultVoice, self.voices) = (provider, defaultVoice, voices)
+    }
+
+    enum CodingKeys: String, CodingKey { case provider, voices, defaultVoice = "default" }
+}
+
+public struct VoiceInfo: Decodable, Equatable, Sendable, Identifiable {
+    public enum Gender: String, Decodable, Sendable { case female, male }
+    public var id: String
+    public var name: String
+    public var tone: String
+    public var gender: Gender?
+    /// The path of a short WAV of this voice.
+    public var sample: String
+
+    public init(id: String, name: String, tone: String, gender: Gender?, sample: String) {
+        (self.id, self.name, self.tone, self.gender, self.sample) = (id, name, tone, gender, sample)
+    }
+}
+
 /// A box the vision model found (`POST /v1/ground`): `box` is [ymin, xmin, ymax, xmax], 0 to 1000 over the image.
 public struct GroundBox: Codable, Equatable, Sendable {
     public var box: [Int]
@@ -164,4 +191,12 @@ public protocol AgentAPI: Sendable {
     func capabilities() async throws -> Capabilities
     /// A diagram for a card, written by the service's sketch model.
     func sketch(_ request: SketchRequest) async throws -> Sketched
+    func voices() async throws -> VoiceCatalog
+    /// A voice's sample WAV; the first one can take a few seconds while the service makes it.
+    func voiceSample(_ voice: VoiceInfo) async throws -> Data
+}
+
+extension AgentAPI {
+    public func voices() async throws -> VoiceCatalog { VoiceCatalog() }
+    public func voiceSample(_ voice: VoiceInfo) async throws -> Data { Data() }
 }

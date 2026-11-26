@@ -47,6 +47,7 @@ final class CompanionOverlay {
                             duration: canvas.focus == nil ? 0.35 : 0.5)
         }
         let reveals = model.reveals
+        overlays.forEach { $0.renderer.accent = model.settings.accent }
         overlays.forEach { $0.renderer.render(canvas.annotations, reveals: reveals, appearAfter: flight.duration * 0.7) }
     }
 

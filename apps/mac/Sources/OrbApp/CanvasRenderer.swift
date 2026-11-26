@@ -8,11 +8,8 @@ import QuartzCore
 /// card is brought to its state (its diagram, the beats revealed so far).
 @MainActor
 final class CanvasRenderer {
-    static let speak: InkColour = {
-        let c = NSColor(Theme.speak).usingColorSpace(.sRGB) ?? .orange
-        return InkColour(red: c.redComponent, green: c.greenComponent, blue: c.blueComponent)
-    }()
-
+    /// orb's accent: the ink of what is drawn from now on.
+    var accent = Accent.ember
     let root = CALayer()
     private let screen: NSScreen
     private var drawn: [String: InkLayers] = [:]
@@ -41,7 +38,7 @@ final class CanvasRenderer {
             }
             let (layers, ms) = Telemetry.draw.interval("ink.layers") {
                 CardLayers(id: annotation.id, card: card, paper: annotation.anchor.bounds, display: screen.frame,
-                           scale: screen.backingScaleFactor)
+                           scale: screen.backingScaleFactor, palette: .with(accent))
             }
             layers.update(card, reveals: reveals)
             root.addSublayer(layers.root)
@@ -60,7 +57,7 @@ final class CanvasRenderer {
 
     private func draw(_ annotation: Annotation, avoiding others: [CGRect]) -> InkLayers? {
         guard case .mark(let mark, let to) = annotation.kind else { return nil }
-        let palette = Contrast.palette(Self.speak, on: annotation.luma ?? 0.5)
+        let palette = Contrast.palette(InkColour(accent), on: annotation.luma ?? 0.5)
         let (plan, msPlan) = Telemetry.draw.interval("ink.plan") {
             MarkInk.plan(mark, around: local(annotation.anchor.rects), to: local(to?.rects ?? []), note: annotation.note,
                          id: annotation.id, palette: palette, within: CGRect(origin: .zero, size: screen.frame.size),

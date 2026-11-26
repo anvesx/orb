@@ -61,6 +61,19 @@ public struct AgentClient: AgentAPI {
         try await send("POST", "v1/sketch", request, as: Sketched.self)
     }
 
+    public func voices() async throws -> VoiceCatalog {
+        try await get("v1/voices", as: VoiceCatalog.self)
+    }
+
+    public func voiceSample(_ voice: VoiceInfo) async throws -> Data {
+        var r = request(String(voice.sample.drop { $0 == "/" }), method: "GET")
+        r.timeoutInterval = 30
+        let (data, response) = try await session.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw AgentError(status: status, message: "No sample of \(voice.name).") }
+        return data
+    }
+
     // MARK: - HTTP
 
     func get<T: Decodable>(_ path: String, as: T.Type) async throws -> T {

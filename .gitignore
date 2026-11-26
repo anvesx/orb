@@ -8,6 +8,7 @@ data/sessions/
 data/logs/
 # ORB_DEBUG_AUDIO_DIR files hold real voices: never commit them
 data/debug_audio/
+data/voice-samples/
 
 # Python
 __pycache__/
