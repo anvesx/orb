@@ -26,7 +26,6 @@ public final class AppModel {
     @ObservationIgnored var cardReadyAt: Date?
     /// Whether the agent service has a model to write diagrams (nil: not known yet), read at the call's start.
     public private(set) var canSketch: Bool?
-    @ObservationIgnored var cards = 0
     /// "Preview · pricing.pdf": what orb last read on the screen in this call.
     public private(set) var seeing: String?
     /// Whether orb may capture the screen (nil: not asked yet).
@@ -37,6 +36,8 @@ public final class AppModel {
     public private(set) var serviceUp: Bool?
     public private(set) var gemini: GeminiOptions?
     public private(set) var youSpeaking = false
+    /// When you last stopped speaking, until orb's reply starts: the person's side of each turn's wait.
+    public private(set) var youStoppedAt: Date?
     /// A problem that does not end the call (a worker error, a reply with no words).
     public private(set) var notice: String?
     public private(set) var events: [String] = []
@@ -133,7 +134,6 @@ public final class AppModel {
             captions = Captions()
             turnLog = TurnLog()
             seeing = nil
-            cards = 0
             canSketch = nil
             tasks["prepare"] = Task { await prepare() }
             tasks["capabilities"] = Task { [api] in canSketch = (try? await api.capabilities()).map { $0.sketch != nil } }
@@ -322,8 +322,7 @@ public final class AppModel {
         let (placed, ms) = Telemetry.draw.interval("card.place") {
             CalmSpace.place(beats: cues.count, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
         }
-        cards += 1
-        let id = "c\(cards)"
+        let id = op.opId  // the worker's id, so its tool answers before the card exists (voice-latency.md LAT-2)
         let title = op.title.flatMap { $0.isEmpty ? nil : $0 } ?? about
         draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues)),
                              anchor: .screen(displayID: room.displayID, rects: [placed.paper], frameID: room.frameID)),
@@ -494,11 +493,19 @@ public final class AppModel {
         switch event {
         case .agentJoined: send(.agentJoined)
         case .agentState(let a):
+            if a == .speaking, let stopped = youStoppedAt {
+                Telemetry.voice.event("turn.wait", ["ms": .int(Int(Date.now.timeIntervalSince(stopped) * 1000))])
+                youStoppedAt = nil
+            }
             send(.agentState(a))
             draw(a == .speaking ? .orbSpeaking : .orbStopped(at: .now))
             pace(a == .speaking ? .orbSpeaking(at: .now) : .orbStopped(at: .now))
         case .youSpeaking(let on):
             youSpeaking = on
+            if !on, call.agent != .speaking {
+                youStoppedAt = .now
+                if sharing { Task { [screen] in await screen?.prepare() } }
+            }
             if on {
                 send(.youSpeaking)
                 if call.agent != .speaking {  // the speakers' echo is not you

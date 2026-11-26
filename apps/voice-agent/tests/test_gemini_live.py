@@ -86,6 +86,9 @@ class FakeSession:
         for fn in self.handlers.get(name, []):
             fn(ev)
 
+    def generate_reply(self, instructions=None):
+        self.replies = getattr(self, "replies", []) + [instructions]
+
     async def start(self, agent, room=None, room_options=None):
         self.started = (room, agent)
         self.room_options = room_options
@@ -103,7 +106,7 @@ class Ctx:
     room = type("Room", (), {"remote_participants": {}})()
 
 
-def gemini_call(monkeypatch, instructions_status=200, cfg=None):
+def gemini_call(monkeypatch, instructions_status=200, cfg=None, vad=None):
     monkeypatch.setenv("GOOGLE_API_KEY", "fake-key-for-the-test")
     monkeypatch.setattr(main, "AgentSession", FakeSession)
     FakeSession.made, FakeSession.drains = [], []
@@ -117,7 +120,7 @@ def gemini_call(monkeypatch, instructions_status=200, cfg=None):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
             s = main.Settings.from_env()
             await main.gemini_call(Ctx(), http, s, "web-1", cfg or {"voice_mode": "gemini-live", "gemini_voice": "Kore"}, bench,
-                                   FakeSession.drains)
+                                   FakeSession.drains, vad)
 
     asyncio.run(go())
     return FakeSession.made[0], bench
@@ -125,7 +128,7 @@ def gemini_call(monkeypatch, instructions_status=200, cfg=None):
 
 def test_a_gemini_call_uses_only_the_realtime_model_and_the_session_instructions(monkeypatch):
     session, bench = gemini_call(monkeypatch)
-    assert set(session.kwargs) == {"llm"}  # no STT, TTS, VAD or turn detector: nothing of the speech service
+    assert set(session.kwargs) == {"llm"}  # no STT, TTS or turn detector: nothing of the speech service
     assert session.kwargs["llm"].model == "gemini-3.8-live"
     assert session.started[1].instructions == "orb rules"
     kind, data = bench.sent[-1]
@@ -189,11 +192,62 @@ def test_gemini_replies_are_logged_with_text_only_when_text_logging_is_on(monkey
         assert len(rec) == 1 and rec[0].chars == 25 and (getattr(rec[0], "text", None) is not None) == has_text
 
 
-def test_personas_make_gemini_wait_for_the_note_and_search_adds_google():
-    assert gemini_live.options({"gemini_personas": True})["tool_behavior"].name == "BLOCKING"
-    assert "tool_behavior" not in gemini_live.options({"gemini_search": True})
-    assert gemini_live.options({"gemini_screen": True})["tool_behavior"].name == "BLOCKING"  # it waits for the text
+def test_tools_run_while_gemini_talks_and_a_turn_ends_after_half_a_second():
+    for cfg in ({}, {"gemini_personas": True}, {"gemini_screen": True}):
+        o = gemini_live.options(cfg)
+        assert o["tool_behavior"].name == "NON_BLOCKING" and o["tool_response_scheduling"].name == "WHEN_IDLE"
+    vad = gemini_live.options({})["realtime_input_config"].automatic_activity_detection
+    assert vad.silence_duration_ms == 500  # Google recommends 500 to 800 ms
     assert gemini_live.provider_tools({}) == []
+
+
+def connect_config(monkeypatch, model, names):
+    from livekit.agents import function_tool
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-key-for-the-test")
+    m = gemini_live.make_model({"gemini_model": model})
+    sess = object.__new__(gemini_live._Session)  # a real one connects to Google
+    sess._realtime_model, sess._opts, sess._session_resumption_handle = m, m._opts, None
+
+    def make(name):
+        async def fn() -> str:
+            """A tool."""
+            return ""
+        return function_tool(fn, name=name)
+
+    sess._tools = llm.ToolContext([make(n) for n in names])
+    return {f.name: f.behavior.name for t in sess._build_connect_config().tools for f in t.function_declarations}
+
+
+def test_gemini_waits_only_for_the_screens_text_and_the_persona_note(monkeypatch):
+    names = ["read_screen", gemini.PERSONA_TOOL, "mark", "explain", "erase"]
+    assert connect_config(monkeypatch, "gemini-3.8-live", names) == {
+        "read_screen": "BLOCKING", gemini.PERSONA_TOOL: "BLOCKING", "mark": "NON_BLOCKING",
+        "explain": "NON_BLOCKING", "erase": "NON_BLOCKING"}
+    # the extended-thinking model refuses a blocking tool
+    assert set(connect_config(monkeypatch, "gemini-3.8-live-extended-thinking", names).values()) == {"NON_BLOCKING"}
+
+
+def test_screen_frames_are_encoded_off_the_event_loop(monkeypatch):
+    from livekit import rtc
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-key-for-the-test")
+    m = gemini_live.make_model({})
+    sess = object.__new__(gemini_live._Session)
+    sess._opts, sent = m._opts, []
+    sess._send_client_event = sent.append
+    frame = rtc.VideoFrame(64, 48, rtc.VideoBufferType.RGBA, bytes(64 * 48 * 4))
+
+    async def go():
+        sess.push_video(frame)
+        assert sent == []  # not yet: the encoding runs in a thread
+        for _ in range(100):
+            if sent:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    assert len(sent) == 1 and sent[0].video.mime_type == "image/jpeg" and sent[0].video.data[:2] == b"\xff\xd8"
 
 
 def test_a_call_with_both_switches_has_both_tools_and_their_rules(monkeypatch):
@@ -252,3 +306,60 @@ def test_a_call_with_the_screen_takes_its_video_and_has_the_screen_tools_and_rul
 def test_a_call_without_the_screen_takes_no_video(monkeypatch):
     session, bench = gemini_call(monkeypatch)
     assert not isinstance(session.room_options, main.room_io.RoomOptions) and bench.sent[-1][1]["screen"] is False
+
+
+def test_the_local_vad_only_watches_the_person(monkeypatch):
+    vad = object()
+    session, _ = gemini_call(monkeypatch, vad=vad)
+    k = session.kwargs
+    assert k["vad"] is vad and k["turn_handling"]["turn_detection"] == "realtime_llm"  # Gemini keeps the turns
+    assert k["turn_handling"]["interruption"]["resume_false_interruption"] is False  # the VAD never pauses Gemini
+    sampler = k["video_sampler"]
+    assert (sampler.speaking_fps, sampler.silent_fps) == (1.0, 0.0)  # the screen goes only while the person talks
+
+
+def test_livekit_accepts_the_observer_and_keeps_the_models_turns(monkeypatch):
+    from livekit.plugins import silero
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-key-for-the-test")
+
+    async def make():
+        return main.AgentSession(llm=gemini_live.make_model({}), **main.observer(silero.VAD.load()))
+
+    session = asyncio.run(make())
+    assert session.turn_detection == "realtime_llm"
+    assert session.options.interruption["resume_false_interruption"] is False
+    assert "mode" not in session.options.interruption or session.options.interruption["mode"] != "adaptive"
+
+
+def test_a_turn_writes_one_timing_line_with_the_tools_and_tokens(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="orb.voice")
+    session, bench = gemini_call(monkeypatch, cfg={"voice_mode": "gemini-live", "gemini_screen": True}, vad=object())
+    ev = lambda **kw: type("Ev", (), kw)()
+    session.fire("user_state_changed", ev(new_state="speaking", created_at=100.0))
+    session.fire("user_state_changed", ev(new_state="listening", created_at=102.0))
+    session.fire("metrics_collected", ev(metrics=type("M", (), {"model_dump": lambda self, **k: {
+        "type": "realtime_model_metrics", "input_tokens": 3000, "output_tokens": 20,
+        "input_token_details": {"image_tokens": 2000, "audio_tokens": 800}}})()))
+    session.fire("agent_state_changed", ev(new_state="speaking", created_at=102.9))
+    item = type("Item", (), {"role": "assistant", "text_content": "Here.", "interrupted": False, "metrics": {}})()
+
+    async def reply():  # the turn log posts the reply in a task
+        session.fire("conversation_item_added", ev(item=item))
+
+    asyncio.run(reply())
+    timing = [r for r in caplog.records if r.getMessage() == "turn timing"]
+    assert len(timing) == 1 and timing[0].wait_ms == 900 + round(main.Settings.vad_min_silence * 1000)
+    assert timing[0].in_image == 2000 and timing[0].in_tokens == 3000
+    assert any(k == "turn_timing" for k, _ in bench.sent)
+    metrics = [r for r in caplog.records if r.getMessage() == "metrics"]
+    assert metrics and metrics[0].in_image_tokens == 2000  # the token details reach the log
+
+
+def test_a_failed_drawing_is_said_in_a_reply_of_its_own(monkeypatch):
+    session, _ = gemini_call(monkeypatch, cfg={"voice_mode": "gemini-live", "gemini_screen": True})
+    screen = next(d.__self__ for d in FakeSession.drains if getattr(d, "__name__", "") == "drain"
+                  and hasattr(d.__self__, "on_failure"))
+    screen.on_failure("mark", '{"found": false, "why": "Nothing like the Export button is on the screen."}')
+    assert session.replies == ["Your mark on the person's screen did not work: Nothing like the Export button is on "
+                               "the screen. Tell them in a few words; do not retry."]

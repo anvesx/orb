@@ -395,7 +395,7 @@ on a live call and logs it). The worker forwards nothing new. `AppModel` feeds e
 |---|---|---|
 | `read_screen()` | — | unchanged |
 | `mark(target, kind, style, note, to, to_kind)` | styles of section 4.2; `to` only for `connect` | as today |
-| `explain(about, title, beats, layout)` | `about`: what to explain, one sentence. `title`: 1 to 4 words. `beats`: 2 to 6 phrases of 2 to 5 words, in the order orb will say them. `layout`: a hint or `"auto"` | `{"started": true, "id": "c1", "beats": n, "say": "Say the beats in order, in those words."}` |
+| `explain(about, title, beats, layout)` | `about`: what to explain, one sentence. `title`: 1 to 4 words. `beats`: 2 to 6 phrases of 2 to 5 words, in the order orb will say them. `layout`: a hint or `"auto"` | `{"started": true, "id": "c1", "beats": n}`, as a silent result: Gemini speaks while it draws (voice-latency.md LAT-2) |
 | `revise(id, change)` | a card id and the change in words | `{"started": true, "id": "c1"}` |
 | `erase(id)` | an id, `"last"` or `"all"` | `{"erased": n}` |
 | `undo()` | — | `{"undone": "…"}` |

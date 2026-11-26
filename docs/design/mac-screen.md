@@ -54,8 +54,9 @@ Mac, and only during a call.
 - **When:** only during a call. The track is published at the join and removed at hang-up. The setting "Let orb see
   my screen" (default on) turns it off.
 - **Worker:** a session config with `gemini_screen: true` starts the agent with `RoomOptions(video_input=True)` (the
-  first participant that is not an agent, the app, is linked), the screen tools, and Gemini tool calls that block
-  (`tool_behavior=BLOCKING`): Gemini waits for `read_screen`'s text before it speaks, instead of guessing.
+  first participant that is not an agent, the app, is linked), the screen tools, and a blocking `read_screen`:
+  Gemini waits for its text before it speaks, instead of guessing. The drawing tools run while Gemini talks
+  (voice-latency.md LAT-2).
 
 At 1024 px a frame is enough to see what is on the screen and read big text, not to quote small text exactly. The
 tool `read_screen` closes that gap.

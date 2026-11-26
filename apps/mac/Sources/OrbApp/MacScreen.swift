@@ -62,6 +62,11 @@ actor MacScreen: ScreenService {
         return r
     }
 
+    func prepare() async {
+        guard let frame = try? await current() else { return }
+        _ = try? ocr(frame)
+    }
+
     func ground(_ target: Target) async -> Grounded {
         guard let frame = try? await current() else { return .notFound("orb can't see the screen yet.") }
         let (excluded, pointer) = await MainActor.run { (self.excluded(), NSEvent.mouseLocation) }

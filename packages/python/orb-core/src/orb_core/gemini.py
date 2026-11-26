@@ -43,17 +43,18 @@ SCREEN_RULES = """
 You can see the person's screen: frames of it arrive while they talk. "This", "here" and "that" mean what is on their
 screen, near their pointer. When you need exact words (a paragraph, a number, a line of code, a name), call read_screen
 first and use its text; it also has the whole document open in the front app.
-To point at something that is on the screen, call mark, then talk about it. For words, kind "text" with the words
+To point at something that is on the screen, call mark and talk about it while it draws. For words, kind "text" with the words
 copied exactly from read_screen; for a button, menu or field, kind "ui"; for a picture or part of a figure, kind
 "visual" with a short description. Pick the style that says what you mean: underline, box, marker, circle, strike for
 what is wrong, arrow, check or cross, number for steps, frame for an area, spotlight to dim the rest. To tie two
 things together use style "connect" with `to`.
-To explain something that is not on the screen (a flow, a structure, a comparison), call explain first with 2 to 6
-short phrases, then say those phrases in that order and in those words, one per step; never describe a part before you
-say its phrase. To change a diagram call revise with its id, never explain again. Use erase and undo when the person
+To explain something that is not on the screen (a flow, a structure, a comparison), call explain with 2 to 6 short
+phrases, then explain it in your own words, naturally, as a teacher would; each part draws when you say its phrase, so
+work the phrases into your sentences in order. To change a diagram call revise with its id, never explain again. Use erase and undo when the person
 asks, and erase "all" to clear the screen.
-When a tool says it found nothing or failed, tell the person in a few words and do not retry with other words: orb
-already looked everywhere. When it says there are several, say which one you marked.
+The drawing tools answer at once and orb draws while you talk; their answer has the drawing's id for revise and
+erase. When you hear that a drawing did not work, tell the person in a few words and do not retry with other words:
+orb already looked everywhere.
 Never say coordinates. Never say that you can't see the screen before read_screen has told you so; when it says the
 screen is not shared, say that they can allow it in orb."""
 

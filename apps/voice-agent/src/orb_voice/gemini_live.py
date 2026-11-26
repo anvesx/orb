@@ -7,20 +7,27 @@ the agent service. The audio of the call goes to Google: the worker logs that at
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
 from google.genai import types
+from livekit import rtc
+from livekit.agents.utils import images
 from livekit.plugins import google
 from livekit.plugins.google.realtime import realtime_api
 
 from orb_core import gemini
+from orb_voice.screen_tools import READ_TOOL
 
 log = logging.getLogger("orb.voice")
 
 # Hints for the caption of the person's words (gemini-live.md section 9): without them a short sound was captioned in
 # Italian or German. Other languages are still detected; the model itself hears the audio, not the caption.
 CAPTION_LANGUAGES = ["en-IN", "hi-IN", "gu-IN"]
+# The tools whose answer Gemini needs before it can speak (docs/design/voice-latency.md, LAT-2). Every other tool runs
+# while Gemini talks. The extended-thinking model takes no blocking tool, so there all of them run that way.
+WAITS_FOR = frozenset({gemini.PERSONA_TOOL, READ_TOOL})
 
 
 async def fetch_instructions(http: httpx.AsyncClient, agent_url: str, sid: str) -> str:
@@ -38,28 +45,52 @@ def options(cfg: dict) -> dict:
     extra = {}
     if model.endswith("-extended-thinking"):  # it refuses a session without a level (1007); the plain model refuses one
         extra["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
-    if cfg.get("gemini_personas") or cfg.get("gemini_screen"):  # Gemini waits for the note or the screen's text
-        extra["tool_behavior"] = types.Behavior.BLOCKING
     return {
         **extra,
         "model": model,
         "voice": voice,
+        # non-blocking unless the tool is in WAITS_FOR (_Session); a result that wants no reply is SILENT, a failure is
+        # said once Gemini's current sentence ends
+        "tool_behavior": types.Behavior.NON_BLOCKING,
+        "tool_response_scheduling": types.FunctionResponseScheduling.WHEN_IDLE,
         # the page shows what each side said: Gemini sends both transcripts
         "input_audio_transcription": types.AudioTranscriptionConfig(language_codes=CAPTION_LANGUAGES),
         "output_audio_transcription": types.AudioTranscriptionConfig(),
         # one connection lasts about 10 minutes and an audio session 15: a sliding window and resumption go past both
         "context_window_compression": types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
         "session_resumption": types.SessionResumptionConfig(),
-        # turns (gemini-live.md section 9): at the default sensitivity a short "Mhm" cut Gemini off mid-sentence
+        # turns (gemini-live.md section 9): at the default sensitivity a short "Mhm" cut Gemini off mid-sentence. The
+        # silence that ends a turn is the low end of Google's recommended 500 to 800 ms (voice-latency.md, LAT-3)
         "realtime_input_config": types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(
             start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
-            prefix_padding_ms=200, silence_duration_ms=700)),
+            prefix_padding_ms=200, silence_duration_ms=500)),
     }
 
 
 class _Session(realtime_api.RealtimeSession):
-    """The plugin's session, plus two server messages that the plugin only logs or drops: Google Search's queries and
-    the cancel of a tool call."""
+    """The plugin's session, plus two server messages that the plugin only logs or drops (Google Search's queries and
+    the cancel of a tool call), a blocking behaviour per tool, and the screen's JPEG encoding in a thread."""
+
+    def _build_connect_config(self) -> types.LiveConnectConfig:
+        conf = super()._build_connect_config()
+        waits = WAITS_FOR if not self._opts.model.endswith("-extended-thinking") else frozenset()
+        for tool in conf.tools or []:
+            for f in tool.function_declarations or []:
+                f.behavior = types.Behavior.BLOCKING if f.name in waits else types.Behavior.NON_BLOCKING
+        return conf
+
+    def push_video(self, frame: rtc.VideoFrame) -> None:
+        """On the event loop, the encoding blocked audio for about 110 ms a frame (voice-latency.md, LAT-4)."""
+        opts = self._opts.image_encode_options or realtime_api.DEFAULT_IMAGE_ENCODE_OPTIONS
+        job = asyncio.get_running_loop().run_in_executor(None, images.encode, frame, opts)
+        job.add_done_callback(self._send_frame)
+
+    def _send_frame(self, job: asyncio.Future) -> None:
+        if job.cancelled() or job.exception() is not None:
+            log.warning("screen frame not encoded", extra={"error": str(None if job.cancelled() else job.exception())})
+            return
+        self._send_client_event(types.LiveClientRealtimeInput(video=types.Blob(data=job.result(),
+                                                                               mime_type="image/jpeg")))
 
     def _handle_server_content(self, server_content: types.LiveServerContent) -> None:
         if server_content.grounding_metadata and self._realtime_model.turns:

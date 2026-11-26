@@ -37,12 +37,34 @@ class Room:
         self.remote_participants = {p.identity: p for p in ([agent, app] if people else [agent])}
 
 
+class SlowLocal(Local):
+    """An app that answers each RPC after `delay` seconds."""
+
+    def __init__(self, delay, answer='{"found": true}'):
+        super().__init__(answer=answer)
+        self.delay, self.done = delay, []
+
+    async def perform_rpc(self, **kw):
+        out = await super().perform_rpc(**kw)
+        await asyncio.sleep(self.delay)
+        self.done.append(json.loads(kw["payload"])["op"])
+        return out
+
+
 def tool(tools, name):
     return next(t for t in tools.tools() if t.id == name)
 
 
 def run(coro):
-    return asyncio.run(coro)
+    """Runs a tool call, then the drawings it left running."""
+    async def go():
+        out = await coro
+        others = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        if others:
+            await asyncio.wait(others)
+        return out
+
+    return asyncio.run(go())
 
 
 def test_the_tools_are_gemini_function_tools():
@@ -91,15 +113,59 @@ def test_the_contract_fixture_has_the_shapes_the_tools_send():
     assert len(get_args(screen_tools.Style)) == 12
 
 
-def test_a_started_explain_tells_gemini_to_say_the_beats_in_order():
-    local = Local(answer='{"started": true, "id": "c1", "beats": 3}')
-    out = json.loads(run(tool(ScreenTools(Room(local), "s1"), "explain")(
-        about="a read", title="Read", beats=["a request comes in", "the cache answers"])))
-    assert out["started"] is True and out["id"] == "c1" and "in order" in out["say"]
-    failed = Local(answer='{"error": "Explanations need a model key in the agent service."}')
-    out = json.loads(run(tool(ScreenTools(Room(failed), "s1"), "explain")(
-        about="a read", title="Read", beats=["a request comes in", "the cache answers"])))
-    assert "say" not in out and "model key" in out["error"]
+def test_a_drawing_answers_at_once_with_its_id_and_a_failure_is_told_later():
+    told = []
+
+    async def go(answer):
+        local = SlowLocal(0.05, answer=answer)
+        tools = ScreenTools(Room(local), "s1")
+        tools.on_failure = lambda tool, out: told.append((tool, json.loads(out)))
+        out = await tool(tools, "explain")(about="a read", title="Read", beats=["a request comes in", "the cache"])
+        assert local.done == []  # the app has not answered yet
+        await tools.drain()
+        return out, local.calls[0][2]["opId"]
+
+    out, op_id = run(go('{"started": true, "id": "x", "beats": 2}'))
+    assert json.loads(out.output) == {"drawing": True, "id": op_id} and out.reply_required is False and told == []
+    run(go('{"found": false, "why": "Nothing like it."}'))
+    run(go('{"error": "Explanations need a model key in the agent service."}'))
+    assert [t for t, _ in told] == ["explain", "explain"] and told[0][1]["why"] == "Nothing like it."
+
+
+def test_explain_asks_for_natural_speech_not_the_beats_word_for_word():
+    from orb_core.gemini import SCREEN_RULES
+    doc = tool(ScreenTools(Room(Local()), "s1"), "explain").info.description
+    assert "own natural sentences" in doc and "in those words" not in doc
+    assert "in those words" not in SCREEN_RULES and "own words" in SCREEN_RULES
+
+
+def test_drawings_reach_the_app_in_the_order_the_model_asked():
+    local = SlowLocal(0.03)
+    tools = ScreenTools(Room(local), "s1")
+
+    async def go():
+        await tool(tools, "mark")(target="Price", kind="text", style="box")
+        await tool(tools, "erase")(id="last")
+        await tools.drain()
+
+    run(go())
+    assert [c[2]["op"] for c in local.calls] == ["mark", "erase"] and local.done == ["mark", "erase"]
+
+
+def test_each_tool_is_placed_on_the_turn_clock():
+    seen = []
+    clock = type("C", (), {"tool": lambda self, name, started, ms, ok: seen.append((name, ok))})()
+    run(tool(ScreenTools(Room(Local(answer='{"app": "Preview"}')), "s1", clock=clock), "read_screen")())
+    async def drawn(tools, call):
+        await call
+        await tools.drain()
+
+    tools = ScreenTools(Room(Local(answer='{"found": false, "why": "no"}')), "s1", clock=clock)
+    run(drawn(tools, tool(tools, "mark")(target="Price", kind="text", style="box")))
+    failing = ScreenTools(Room(Local(error=rtc.RpcError(rtc.RpcError.ErrorCode.RESPONSE_TIMEOUT, "t"))), "s1",
+                          clock=clock)
+    run(drawn(failing, tool(failing, "undo")()))
+    assert seen == [("read_screen", True), ("mark", False), ("undo", False)]
 
 
 def test_bad_arguments_are_a_sentence_and_send_nothing():
@@ -138,11 +204,11 @@ def test_each_answer_is_reported_to_the_bench():
     sent = []
     bench = type("B", (), {"send": lambda self, kind, **d: sent.append((kind, d["method"]))})()
     run(tool(ScreenTools(Room(Local(answer="{}")), "s1", bench), "read_screen")())
-    assert sent == [("screen_tool", screen_tools.READ)]
+    assert sent == [("screen_tool", screen_tools.READ)]  # the method; the tool's name and outcome ride along
 
 
 def test_screen_rules_name_the_tools_and_the_beat_discipline():
     from orb_core.gemini import SCREEN_RULES
-    for word in ("explain", "revise", "erase", "undo", "in that order", "mark"):
+    for word in ("explain", "revise", "erase", "undo", "in order", "mark"):
         assert word in SCREEN_RULES
     assert "clear_marks" not in SCREEN_RULES

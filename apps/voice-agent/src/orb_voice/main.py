@@ -24,7 +24,7 @@ from livekit.agents import (NOT_GIVEN, Agent, AgentServer, AgentSession, APIConn
                             inference, room_io)
 from livekit.agents import telemetry as lk_telemetry
 from livekit.agents import tts as lk_tts
-from livekit.agents.voice.agent_session import SessionConnectOptions
+from livekit.agents.voice.agent_session import SessionConnectOptions, VoiceActivityVideoSampler
 from livekit.plugins import silero
 
 from orb_core import gemini, telemetry
@@ -33,6 +33,7 @@ from orb_voice import gemini_live
 from orb_voice.config import Settings, check_livekit, load_repo_env
 from orb_voice.gemini_turns import GeminiTurns
 from orb_voice.screen_tools import ScreenTools
+from orb_voice.turn_clock import TurnClock
 from orb_voice.plugins import (FirstClauseTokenizer, LiveSTT, OrbLLM, OrbSTT, OrbTTS, TurnTracker, polish_text,
                                stt_engines_info)
 
@@ -150,7 +151,7 @@ async def entry(ctx: JobContext) -> None:
     cfg = await ensure_session(http, s.agent_url, sid)
     bench = Bench(ctx.room)
     if cfg.get("voice_mode") == "gemini-live":
-        await gemini_call(ctx, http, s, sid, cfg, bench, drains)
+        await gemini_call(ctx, http, s, sid, cfg, bench, drains, vad)
         return
     stt_engine = cfg.get("stt_engine") or s.stt_engine
     cloud_engines, default_stt = await stt_engines_info(http, s.speech_url)
@@ -201,7 +202,7 @@ async def entry(ctx: JobContext) -> None:
         if ev.new_state == "speaking":
             tracker.played()
 
-    last_reply = watch(session, bench, sid, s)  # the agent's last words: context for the polish
+    last_reply = watch(session, bench, sid, s, TurnClock(sid, bench, s.vad_min_silence))  # the agent's last words
     polishing: set[asyncio.Task] = set()
 
     async def _polish(heard: str) -> None:
@@ -239,22 +240,25 @@ async def entry(ctx: JobContext) -> None:
         report_stt_load(load, bench, sid, stt_name)
 
 
-def watch(session: AgentSession, bench: Bench, sid: str, s: Settings) -> dict:
-    """The handlers that both voice modes share: states, transcripts, metrics, latency. Returns {"text"}: the agent's
-    last words, kept up to date."""
+def watch(session: AgentSession, bench: Bench, sid: str, s: Settings, clock: TurnClock) -> dict:
+    """The handlers that both voice modes share: states, transcripts, metrics, latency (the turn clock). Returns
+    {"text"}: the agent's last words, kept up to date."""
     last_reply = {"text": ""}
 
     @session.on("agent_state_changed")
     def _agent_state(ev) -> None:
+        clock.orb(ev.new_state, getattr(ev, "created_at", None) or time.time())
         bench.send("agent_state", state=ev.new_state)
 
     @session.on("user_state_changed")
     def _user_state(ev) -> None:
+        clock.person(ev.new_state, getattr(ev, "created_at", None) or time.time())
         bench.send("user_state", state=ev.new_state)
 
     @session.on("user_input_transcribed")
     def _transcribed(ev) -> None:
         if ev.is_final:
+            clock.heard(getattr(ev, "created_at", None) or time.time())
             log.info("user words", extra={"session": sid, "chars": len(ev.transcript),
                                           **({"text": ev.transcript} if s.log_text else {})})
         bench.send("transcript", final=ev.is_final, text=ev.transcript)
@@ -263,7 +267,9 @@ def watch(session: AgentSession, bench: Bench, sid: str, s: Settings) -> dict:
     def _metrics(ev) -> None:
         m = ev.metrics.model_dump(mode="json", exclude_none=True)
         if m.get("type") not in ("vad_metrics",):
-            log.info("metrics", extra={"session": sid, **{k: v for k, v in m.items() if not isinstance(v, (dict, list))}})
+            log.info("metrics", extra={"session": sid, **flat(m)})
+        if m.get("type") in ("realtime_model_metrics", "llm_metrics"):
+            clock.usage(m)
         bench.send("metrics", metrics=m)
 
     @session.on("conversation_item_added")
@@ -271,11 +277,12 @@ def watch(session: AgentSession, bench: Bench, sid: str, s: Settings) -> dict:
         item = ev.item
         if getattr(item, "role", None) == "assistant" and getattr(item, "text_content", None):
             last_reply["text"] = item.text_content
-        metrics = getattr(item, "metrics", None) or {}
-        if getattr(item, "role", None) == "assistant" and metrics.get("e2e_latency") is not None:
-            log.info("turn latency", extra={"session": sid, "e2e_s": round(metrics["e2e_latency"], 3),
-                                            "interrupted": getattr(item, "interrupted", False)})
-            bench.send("turn_latency", e2e=metrics["e2e_latency"], interrupted=getattr(item, "interrupted", False))
+        if getattr(item, "role", None) != "assistant":
+            return
+        e2e = (getattr(item, "metrics", None) or {}).get("e2e_latency")
+        if e2e is not None:
+            bench.send("turn_latency", e2e=e2e, interrupted=getattr(item, "interrupted", False))
+        clock.replied(getattr(item, "interrupted", False), time.time(), e2e)
 
     @session.on("agent_false_interruption")
     def _false(ev) -> None:
@@ -285,8 +292,28 @@ def watch(session: AgentSession, bench: Bench, sid: str, s: Settings) -> dict:
     return last_reply
 
 
+def flat(m: dict) -> dict:
+    """A metrics dict as log fields: the token details' numbers lifted to the top ("input_token_details.image_tokens"
+    becomes "in_image_tokens")."""
+    out = {k: v for k, v in m.items() if not isinstance(v, (dict, list))}
+    for key, short in (("input_token_details", "in_"), ("output_token_details", "out_")):
+        out |= {short + k: v for k, v in (m.get(key) or {}).items() if isinstance(v, (int, float))}
+    return out
+
+
+def observer(vad) -> dict:
+    """The AgentSession arguments with which the local VAD only watches the person (voice-latency.md LAT-1): the model
+    keeps the turns and the barge-in, the VAD gives `user_state`, so each turn has a stop time and the screen goes to
+    the model only while the person speaks. No pause on overlapping speech: the VAD can never stop the model."""
+    return {"vad": vad,
+            "turn_handling": {"turn_detection": "realtime_llm",
+                              "interruption": {"resume_false_interruption": False,
+                                               "false_interruption_timeout": None}},
+            "video_sampler": VoiceActivityVideoSampler(speaking_fps=1.0, silent_fps=0.0)}
+
+
 async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid: str, cfg: dict, bench: Bench,
-                      drains: list) -> None:
+                      drains: list, vad=None) -> None:
     """A Gemini Live call (docs/design/gemini-live.md): one Google model hears, thinks and speaks. The speech service,
     the orb agent's turns and Ollama are not used, so none of their models load."""
     opts = gemini_live.options(cfg)
@@ -299,16 +326,30 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
     instructions = gemini.with_tool_rules(instructions, cfg)
     turns = GeminiTurns(http, s.agent_url, sid, bench, s.log_text, personas=bool(cfg.get("gemini_personas")))
     try:
-        session = AgentSession(llm=gemini_live.make_model(cfg, turns))
+        session = AgentSession(llm=gemini_live.make_model(cfg, turns), **(observer(vad) if vad else {}))
     except Exception as e:  # no key in the worker's environment, or a plugin that refuses the options
         log.error("Gemini Live did not start", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
         bench.send("error", error=gemini_live.explain(e))
         return
-    watch(session, bench, sid, s)
-    screen = ScreenTools(ctx.room, sid, bench, s.log_text) if cfg.get("gemini_screen") else None
+    clock = TurnClock(sid, bench, s.vad_min_silence if vad else 0.0)
+    turns.clock = clock
+    watch(session, bench, sid, s, clock)
+    screen = ScreenTools(ctx.room, sid, bench, s.log_text, clock) if cfg.get("gemini_screen") else None
     tools = (gemini_live.provider_tools(cfg) + ([turns.tool()] if turns.personas else [])
              + (screen.tools() if screen else []))
     drains.append(turns.drain)
+    if screen:
+        drains.append(screen.drain)
+
+        def tell(tool: str, answer: str) -> None:  # the drawing tools answered before the app did
+            try:
+                why = json.loads(answer).get("why") or json.loads(answer).get("error")
+            except (ValueError, AttributeError):
+                why = None
+            session.generate_reply(instructions=f"Your {tool} on the person's screen did not work"
+                                                f"{': ' + why.rstrip('.') if why else ''}. Tell them in a few words; do not retry.")
+
+        screen.on_failure = tell
 
     @session.on("user_input_transcribed")
     def _heard(ev) -> None:
@@ -336,7 +377,7 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
         failed["sent"] = True
         bench.send("error", error=gemini_live.explain(err))
 
-    # with the screen on, the app's screen track is Gemini's video input (sampled at 1 frame/s while the person talks)
+    # with the screen on, the app's screen track is Gemini's video input (1 frame/s while the person talks, see observer)
     room_options = room_io.RoomOptions(video_input=True) if screen else NOT_GIVEN
     await session.start(room=ctx.room, agent=Agent(instructions=instructions, tools=tools), room_options=room_options)
     bench.send("session", session=sid, stt="gemini (in the model)", llm=opts["model"], tts="gemini",

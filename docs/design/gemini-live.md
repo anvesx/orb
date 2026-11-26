@@ -210,7 +210,7 @@ Checked live (one tiny session, 2026-10-27): `gemini-3.8-live` accepts `input_au
 |---|---|---|
 | GL-6 | Instructions: answer in the language of the person's latest turn; a language they ask for holds for the rest of the call; voice only (no chat, typing, files or links) | `VOICE_RULES` has the three rules; test of the instructions text |
 | GL-7 | Captions: `language_codes` en-IN, hi-IN, gu-IN for the input transcription (hints; other languages are still detected) | options test; one live call with "Mhm" captions no foreign words |
-| GL-8 | Turns: low start-of-speech sensitivity, 200 ms prefix, 700 ms silence, so a short "Mhm" does not cut a reply | options test; one live call: "Mhm" during a reply does not stop it |
+| GL-8 | Turns: low start-of-speech sensitivity, 200 ms prefix, 700 ms silence (500 ms since voice-latency.md LAT-3), so a short "Mhm" does not cut a reply | options test; one live call: "Mhm" during a reply does not stop it |
 
 Second test (11:31, the owner): choosing `gemini-3.8-live-extended-thinking` failed at once with 1007 "Thinking level
 must be specified for this model" (the page said the conversation was too long). **GL-9:** the extended-thinking model

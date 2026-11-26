@@ -68,8 +68,10 @@ final class FakeScreen: ScreenService, @unchecked Sendable {
     var asked: [Target] = []
     var missing: Set<String> = []
     var around: CGFloat?
+    var prepared = 0
 
     func allowed(ask: Bool) async -> Bool { allow }
+    func prepare() async { prepared += 1 }
     func feed(_ sink: ScreenSink?) async { fed.append(sink != nil) }
     func read() async -> ScreenReading { reading }
     func ground(_ target: Target) async -> Grounded {
@@ -241,7 +243,7 @@ func waitFor(_ ok: () -> Bool) async {
                                   edges: [.init(from: "req", to: "cache"), .init(from: "cache", to: "db", label: "miss")],
                                   beats: [.init(reveals: ["req"]), .init(reveals: ["cache", "req>cache"]),
                                           .init(reveals: ["db", "cache>db"])])
-    static let explain = #"{"v":2,"op":"explain","opId":"e1","about":"how a read goes through the cache","title":"Read path","beats":["a request comes in","the cache answers hits","misses go to the database"],"layout":"row"}"#
+    static let explain = #"{"v":2,"op":"explain","opId":"c1","about":"how a read goes through the cache","title":"Read path","beats":["a request comes in","the cache answers hits","misses go to the database"],"layout":"row"}"#
 
     init() {
         screen.calm = ScreenRoom(displayID: 1, frameID: 3,
@@ -261,6 +263,20 @@ func waitFor(_ ok: () -> Bool) async {
     }
 
     func op(_ json: String) async -> String { await transport.served[CanvasOp.method]!(json) }
+
+    @Test func theScreensTextIsReadAheadWhenYouStopSpeaking() async {
+        let m = await live()
+        await waitFor { m.sharing }
+        transport.continuation?.yield(.youSpeaking(true))
+        await waitFor { m.youSpeaking }
+        #expect(screen.prepared == 0)
+        transport.continuation?.yield(.youSpeaking(false))
+        await waitFor { screen.prepared == 1 }
+        #expect(screen.prepared == 1 && m.youStoppedAt != nil)
+        transport.continuation?.yield(.agentState(.speaking))
+        await waitFor { m.youStoppedAt == nil }
+        #expect(m.youStoppedAt == nil)  // the wait was logged once
+    }
 
     @Test func explainPutsThePaperDownAtOnceThenTheDiagramPacedToOrbsWords() async {
         api.sketchDelay = .milliseconds(150)

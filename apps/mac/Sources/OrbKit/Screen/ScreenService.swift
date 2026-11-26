@@ -13,6 +13,8 @@ public protocol ScreenService: Sendable {
     /// Sends a frame of the display under the pointer to `sink` every second; nil stops.
     func feed(_ sink: ScreenSink?) async
     func read() async -> ScreenReading
+    /// Reads the latest frame's text ahead of a `read`, which then answers from the cache (voice-latency.md LAT-5).
+    func prepare() async
     func ground(_ target: Target) async -> Grounded
     /// The mean luma (0 black, 1 white) of the latest frame in an 8 pt ring around `rects`, for the ink's contrast.
     func luma(around rects: [CGRect]) async -> CGFloat?
@@ -25,6 +27,7 @@ public protocol ScreenService: Sendable {
 }
 
 extension ScreenService {
+    public func prepare() async {}
     public func luma(around rects: [CGRect]) async -> CGFloat? { nil }
     public func room() async -> ScreenRoom? { nil }
     public func jpeg() async -> Data? { nil }

@@ -9,10 +9,11 @@ public enum LogValue: Sendable, Equatable {
     case words(String)
 }
 
-/// The drawing's logging seam (drawing-engine.md section 12): events and signposted intervals through `os.Logger`
+/// The logging seam of the drawing and the call (drawing-engine.md section 12, voice-latency.md): events and signposted intervals through `os.Logger`
 /// (subsystem `ai.anvesx.orb`). A later sink is one more conformer behind the same calls.
 public struct Telemetry: Sendable {
     public static let draw = Telemetry(category: "draw")
+    public static let voice = Telemetry(category: "voice")
 
     let logger: Logger
     let signposter: OSSignposter

@@ -40,6 +40,7 @@ class GeminiTurns:
     def __init__(self, http: httpx.AsyncClient, agent_url: str, sid: str, bench, log_text: bool, personas: bool):
         self.http, self.url, self.sid, self.bench = http, f"{agent_url}/v1/sessions/{sid}", sid, bench
         self.log_text, self.personas = log_text, personas
+        self.clock = None  # the call's TurnClock: the note is a tool on the turn's timeline
         self.turn = 0
         self._last: asyncio.Task | None = None
         self._reset()
@@ -80,7 +81,7 @@ class GeminiTurns:
         self.cancels += 1
 
     async def note(self, text: str) -> str:
-        t0 = time.perf_counter()
+        started, t0 = time.time(), time.perf_counter()
         self.calls += 1
         if self._note is None or self.cancelled or words(text) != words(self.asked):
             again = self._note is not None  # the person went on talking: the whole sentence replaces the part
@@ -94,6 +95,8 @@ class GeminiTurns:
             note = FALLBACK
         if self.note_s is None:
             self.note_s = round(time.perf_counter() - t0, 3)
+        if self.clock:
+            self.clock.tool(gemini.PERSONA_TOOL, started, round((time.perf_counter() - t0) * 1000), note != FALLBACK)
         return note
 
     def replied(self, text: str, interrupted: bool) -> None:
