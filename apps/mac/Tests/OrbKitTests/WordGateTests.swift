@@ -72,6 +72,25 @@ import Testing
         #expect(shown == [mark("m1")])
     }
 
+    @Test func aSecondPlayOfTheSameReplyKeepsItsPlace() {
+        // orb resumes after a false interruption: the worker says play again for the same reply
+        let (s, shown) = run([.hold(reply: "r1", [Held(at: 6, item: mark("m1"))]), .play("r1", words: 0), .words(4),
+                              .stopped(t0), .play("r1", words: 0), .tick(t0 + 5)])
+        #expect(shown.isEmpty && s.words == 4 && s.held["r1"]?.count == 1 && s.deadline == nil)
+    }
+
+    @Test func dueItemsShowInTheOrderOfTheirWords() {
+        let (_, shown) = run([.hold(reply: "r1", [Held(at: 5, item: mark("m2"))]),
+                              .hold(reply: "r1", [Held(at: 2, item: mark("m1"))]), .play("r1", words: 0), .words(9)])
+        #expect(shown == [mark("m1"), mark("m2")])
+    }
+
+    @Test func anEraseWaitsForItsWordsLikeADrawing() {
+        let (_, shown) = run([.hold(reply: "r1", [Held(at: 0, item: mark("m1")), Held(at: 3, item: .edit(.erase(["m1"])))]),
+                              .play("r1", words: 0), .words(3)])
+        #expect(shown == [mark("m1"), .edit(.erase(["m1"]))])
+    }
+
     @Test func wordsCountLikeTheWorker() {
         #expect(WordGate.words("Hi - there, 42 apples!") == 4)
         #expect(WordGate.words("नमस्ते दुनिया") == 2)

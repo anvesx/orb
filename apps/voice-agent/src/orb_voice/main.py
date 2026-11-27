@@ -35,7 +35,7 @@ from orb_voice.providers.claude_brain import ClaudeBrain
 from orb_voice.providers.gemini_speech import Ears, mouth
 from orb_voice.config import Settings, check_livekit, load_repo_env
 from orb_voice.gemini_turns import GeminiTurns
-from orb_voice.screen_tools import READ, ScreenTools
+from orb_voice.screen_tools import CANVAS, READ, ScreenTools
 from orb_voice.turn_clock import TurnClock
 from orb_voice.plugins import (FirstClauseTokenizer, LiveSTT, OrbLLM, OrbSTT, OrbTTS, TurnTracker, polish_text,
                                stt_engines_info)
@@ -441,9 +441,17 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
     )
     watch(session, bench, sid, s, clock)
 
+    sent: set = set()  # play and cut skip the drawings' queue: a mark still grounding must not hold them back
+
     def to_app(op: dict) -> None:
-        if screen:
-            screen.draw(op["op"], op, timed=op["op"] not in ("play", "cut"))
+        if not screen:
+            return
+        if op["op"] not in ("play", "cut"):
+            screen.draw(op["op"], op)
+            return
+        task = asyncio.create_task(screen.call(CANVAS, op, op["op"], timed=False))
+        sent.add(task)
+        task.add_done_callback(sent.discard)
 
     def tell(tool: str, answer: str) -> None:  # the next message tells the brain; nothing is said mid-reply
         if tool in ("play", "cut"):
@@ -466,14 +474,17 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
                 reading["task"].cancel()
             reading["task"] = asyncio.create_task(screen.call(READ, {}, "screen"))
 
+    played: set[str] = set()
+
     @session.on("agent_state_changed")
     def _speaking(ev) -> None:
         if ev.new_state != "speaking":
             return
         tracker.played()
         handle = session.current_speech
-        if handle is None:
+        if handle is None or handle.id in played:  # a resume after a false interruption is the same reply
             return
+        played.add(handle.id)
         to_app({"v": 2, "op": "play", "opId": utils.shortuuid("p"), "reply": handle.id})
         handle.add_done_callback(lambda h: h.interrupted and to_app(
             {"v": 2, "op": "cut", "opId": utils.shortuuid("c"), "reply": h.id}))

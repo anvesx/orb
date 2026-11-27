@@ -5,6 +5,8 @@ public struct Held: Equatable, Sendable {
     public enum Item: Equatable, Sendable {
         case add(Annotation, opID: String)
         case reveal(card: String, upTo: Int)
+        /// An erase or undo of the reply: it applies at its word, after the drawings before it.
+        case edit(CanvasEvent)
     }
 
     /// The number of words of the reply spoken before it.
@@ -46,7 +48,7 @@ public struct WordGateState: Equatable, Sendable {
 /// never played (LiveKit threw an early reply away) or that is cut never draws its held items. When orb stops, what
 /// is left of the reply shows after `grace`, so a word count that runs short still draws everything.
 public enum WordGate {
-    public static let grace: TimeInterval = 0.6
+    public static let grace: TimeInterval = 1.0
 
     public static func reduce(_ state: WordGateState, _ event: WordGateEvent) -> (WordGateState, [Held.Item]) {
         var s = state
@@ -58,6 +60,10 @@ public enum WordGate {
             s.held[reply, default: []] += items
             if reply == s.playing { out = release(&s, upTo: s.words) }
         case .play(let reply, let words):
+            if reply == s.playing {  // a resume after a false interruption: same reply, same place
+                s.deadline = nil
+                break
+            }
             s.held = s.held.filter { $0.key == reply }
             (s.playing, s.words, s.deadline) = (reply, words, nil)
             out = release(&s, upTo: words)
@@ -84,7 +90,8 @@ public enum WordGate {
 
     static func release(_ s: inout WordGateState, upTo words: Int) -> [Held.Item] {
         guard let p = s.playing, let items = s.held[p] else { return [] }
-        let due = items.filter { $0.at <= words }
+        let due = items.enumerated().filter { $0.element.at <= words }
+            .sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)
         s.held[p] = items.count == due.count ? nil : items.filter { $0.at > words }
         return due.map(\.item)
     }

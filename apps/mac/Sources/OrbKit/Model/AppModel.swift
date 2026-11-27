@@ -225,7 +225,7 @@ public final class AppModel {
         if status.livekit == false { return "The voice server (LiveKit) is not running. Start it with make dev-gemini." }
         if status.worker == false { return "The voice worker is not running. Start it with make dev-gemini." }
         if (try? await api.gemini())?.available == false {
-            return "Gemini Live needs GOOGLE_API_KEY in the orb repo's .env. Set it and restart make dev-gemini."
+            return "orb's voice needs GOOGLE_API_KEY in the orb repo's .env. Set it and restart make dev-gemini."
         }
         return nil
     }
@@ -304,6 +304,7 @@ public final class AppModel {
             if let reply = op.reply, let spec = op.spec { await card(op, spec: spec, reply: reply, on: screen) }
             else { await explain(op, on: screen) }
         case .revise: revise(op, on: screen)
+        case .erase where op.reply != nil, .undo where op.reply != nil: held(op)
         case .erase: erase(op)
         case .undo: undo()
         case .play: played(op.reply ?? "")
@@ -389,6 +390,15 @@ public final class AppModel {
         return .explaining(id: op.opId, beats: count)
     }
 
+    /// The voice core's erase or undo: applied at its word, after the drawings of the reply before it.
+    func held(_ op: CanvasOp) -> CanvasAnswer {
+        guard let reply = op.reply else { return .failed("orb did not understand the op.") }
+        if op.op == .erase, op.id == nil { return .failed("Erase needs an id, \"last\" or \"all\".") }
+        let event: CanvasEvent = op.op == .erase ? .erase([op.id!]) : .undo(at: .now)
+        gated(.hold(reply: reply, [Held(at: op.atWord ?? 0, item: .edit(event))]))
+        return CanvasAnswer()
+    }
+
     func played(_ reply: String) -> CanvasAnswer {
         // the captions may already hold this reply's first words, or still the last reply's
         let fresh = captions.orbSegment != lastPlayedSegment && !captions.orbSegment.isEmpty
@@ -411,8 +421,11 @@ public final class AppModel {
         gate = next
         for item in items {
             switch item {
-            case .add(let a, let opID): draw(.add(a, opID: opID, at: .now))
+            case .add(let a, let opID):
+                draw(.add(a, opID: opID, at: .now))
+                if a.isMark, call.agent == .speaking { draw(.orbSpeaking) }  // it stays while orb talks about it
             case .reveal(let card, let upTo): draw(.reveal(card, upTo: upTo))
+            case .edit(let event): draw(event)
             }
         }
         guard let deadline = gate.deadline else { return cancel("gate") }

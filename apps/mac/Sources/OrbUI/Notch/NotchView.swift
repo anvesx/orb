@@ -189,7 +189,7 @@ struct SensesRow: View {
     var body: some View {
         HStack(spacing: 6) {
             screen
-            if model.settings.webSearch { Sense(icon: "globe", text: "Search", live: false) }
+            if model.settings.webSearch, model.settings.engine == .live { Sense(icon: "globe", text: "Search", live: false) }
         }
     }
 
