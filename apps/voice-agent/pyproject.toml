@@ -13,6 +13,7 @@ dependencies = [
   "livekit-plugins-google==1.8.9",  # gemini_live._Session overrides two of its private methods
   "httpx>=0.27",
   "numpy>=2",
+  "claude-agent-sdk>=0.2.189",  # the brain on the person's own Claude login (docs/design/voice-core.md)
 ]
 
 [tool.setuptools.packages.find]
