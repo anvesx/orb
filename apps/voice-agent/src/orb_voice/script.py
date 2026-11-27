@@ -29,17 +29,17 @@ _NODE = re.compile(r"([a-z0-9_]{1,12})\s*:\s*(.+)")
 _STYLED = re.compile(r"(.*?)\s*\[\s*([a-z]+)\s*(?:,\s*([a-z]+)\s*)?\]")
 
 
-def tag_end(head: str) -> int:
-    """Where a tag's head ends: the first ">" outside a quoted value ("mango>apple" is an edge id), or -1."""
-    quote = None
-    for i, c in enumerate(head):
+def scan(text: str, quote: str | None = None) -> tuple[int, str | None]:
+    """Where a tag's head ends: the first ">" outside a quoted value ("mango>apple" is an edge id), or -1, and the
+    quote still open at the end of `text`, so a head that arrives in pieces is scanned the same way."""
+    for i, c in enumerate(text):
         if quote:
             quote = None if c == quote else quote
         elif c in "\"'":
             quote = c
         elif c == ">":
-            return i
-    return -1
+            return i, None
+    return -1, quote
 
 
 def words(text: str) -> int:
@@ -83,8 +83,10 @@ class Script:
         self._beats = 0
         self._buf = ""
         self._state = "text"  # text | head | body | skip
+        self._quote: str | None = None  # the quote open in a skipped head
         self._open: tuple[str, dict] | None = None
         self._body = ""
+        self._over = False
         self._spoken = ""
         self._after_tag = False
 
@@ -97,17 +99,18 @@ class Script:
 
     def _run(self, final: bool) -> tuple[str, list[dict]]:
         said, ops = [], []
-        while True:
-            step = getattr(self, f"_in_{self._state}")(final, said, ops)
-            if not step:
-                return "".join(said), ops
+        while getattr(self, f"_in_{self._state}")(final, said, ops):
+            pass
+        return "".join(said), ops
 
     def _say(self, text: str, said: list[str]) -> None:
         if not text:
             return
-        if self._after_tag:
+        if self._after_tag:  # a tag on its own line takes its line end with it
             self._after_tag = False
-            if text[0] == "\n":
+            if text.startswith("\r\n"):
+                text = text[2:]
+            elif text[0] == "\n":
                 text = text[1:]
             elif not text[0].isspace() and self._spoken and not self._spoken[-1].isspace():
                 text = " " + text
@@ -115,6 +118,8 @@ class Script:
         said.append(text)
 
     def _in_text(self, final, said, ops) -> bool:
+        if self._after_tag and self._buf == "\r" and not final:
+            return False  # its "\n" may be next
         i = self._buf.find("<")
         if i < 0:
             self._say(self._buf, said)
@@ -129,10 +134,10 @@ class Script:
             if stray.end() == len(self._buf) and not final and any(t.startswith(stray[1]) for t in TAGS):
                 return False
         name = _NAME.match(self._buf)[1]
-        complete = len(self._buf) > 1 + len(name)
-        if not complete and not final and any(t.startswith(name) for t in TAGS):
-            return False  # "<ma" may still be a tag
-        if complete and name in TAGS:
+        if len(self._buf) == 1 + len(name):
+            if not final and any(t.startswith(name) for t in TAGS):
+                return False  # "<ma" may still be a tag
+        elif name in TAGS and (self._buf[1 + len(name)].isspace() or self._buf[1 + len(name)] in "/>"):
             self._state = "head"
             return True
         self._say("<", said)
@@ -140,17 +145,15 @@ class Script:
         return bool(self._buf)
 
     def _in_head(self, final, said, ops) -> bool:
-        j = tag_end(self._buf)
-        if j > HEAD_CAP:
-            self._drop("a tag longer than 512 characters")
-            self._buf, self._after_tag = self._buf[j + 1:], True
-            self._state = "text"
+        j, quote = scan(self._buf)
+        if j > HEAD_CAP or (j < 0 and len(self._buf) > HEAD_CAP):
+            self._drop(f"a tag longer than {HEAD_CAP} characters")
+            if j < 0:
+                self._buf, self._quote, self._state = "", quote, "skip"
+                return False
+            self._buf, self._state, self._after_tag = self._buf[j + 1:], "text", True
             return True
         if j < 0:
-            if len(self._buf) > HEAD_CAP:
-                self._drop("a tag longer than 512 characters")
-                self._buf, self._state = "", "skip"
-                return False
             if final:
                 self._drop("a tag still open at the end")
                 self._buf = ""
@@ -158,69 +161,74 @@ class Script:
         head, self._buf = self._buf[:j + 1], self._buf[j + 1:]
         name = _NAME.match(head)[1]
         attrs = {m[1]: m[2] if m[2] is not None else m[3] for m in _ATTR.finditer(head)}
-        if name in BODIES and not head.rstrip(">").rstrip().endswith("/"):
-            self._open, self._body, self._state = (name, attrs), "", "body"
+        if name in BODIES and not head[:-1].rstrip().endswith("/"):
+            self._open, self._body, self._over, self._state = (name, attrs), "", False, "body"
             return True
         self._make(name, attrs, None, ops)
         self._state, self._after_tag = "text", True
         return True
 
-    def _in_body(self, final, said, ops) -> bool:
-        name, attrs = self._open
-        close = f"</{name}>"
-        k = self._buf.find(close)
-        if name == "explain":
-            lines = (self._buf[:k] if k >= 0 else self._buf).split("\n")
-            whole = lines if k >= 0 else lines[:-1]  # a line cut by the chunk may still grow
-            for n, line in enumerate(whole):
-                if not spec_line(line):  # the closing tag was left out: the prose starts here
-                    self._body += "\n".join(lines[:n])
-                    self._buf = self._buf[sum(len(x) + 1 for x in lines[:n]):]
-                    self._finish(ops)
-                    return True
-        if k >= 0:
-            self._body += self._buf[:k]
-            self._buf = self._buf[k + len(close):]
-            self._finish(ops)
-            self._after_tag = True
-            return True
-        if name == "explain":
-            lines = self._buf.split("\n")
-            self._body += "\n".join(lines[:-1]) + ("\n" if len(lines) > 1 else "")
-            self._buf = lines[-1]
-        if len(self._body) + len(self._buf) > BODY_CAP:
-            self._open = (name, {**attrs, "_over": "1"})
-            self._body = self._body[-BODY_CAP:]
-            if name == "revise":
-                self._finish(ops)
-                return True
-        if final and name == "revise":
-            self._drop("a revise still open at the end")
-            self._open, self._state, self._buf = None, "text", ""
-            return False
-        if final:
-            if spec_line(self._buf):
-                self._body, self._buf = self._body + self._buf, ""
-            self._finish(ops)
-            return bool(self._buf)
-        return False
-
     def _in_skip(self, final, said, ops) -> bool:
-        j = self._buf.find(">")
+        j, self._quote = scan(self._buf, self._quote)
         if j < 0:
             self._buf = ""
             return False
         self._buf, self._state, self._after_tag = self._buf[j + 1:], "text", True
         return True
 
+    def _keep(self, text: str) -> None:
+        """Adds to the open tag's body; past the cap the tag is lost but its text is still read to its end."""
+        self._body += text
+        if len(self._body) > BODY_CAP:
+            self._over, self._body = True, self._body[:BODY_CAP]
+
+    def _in_body(self, final, said, ops) -> bool:
+        name, _ = self._open
+        close = f"</{name}>"
+        k = self._buf.find(close)
+        if name == "explain":
+            lines = (self._buf[:k] if k >= 0 else self._buf).split("\n")
+            whole = lines if k >= 0 else lines[:-1]  # a line cut by the chunk may still grow
+            # a line that long is not a node, whether or not its end has arrived
+            prose = next((n for n, line in enumerate(whole) if not spec_line(line) or len(line) > BODY_CAP), None)
+            if prose is None and k < 0 and len(lines[-1]) > BODY_CAP:
+                prose = len(whole)
+            if prose is not None:  # the closing tag was left out: the prose starts here
+                self._keep("\n".join(lines[:prose]))
+                self._buf = self._buf[sum(len(x) + 1 for x in lines[:prose]):]
+                self._finish(ops)
+                return True
+        if k >= 0:
+            self._keep(self._buf[:k])
+            self._buf = self._buf[k + len(close):]
+            self._finish(ops)
+            self._after_tag = True
+            return True
+        if name == "explain":
+            self._keep("\n".join(lines[:-1]) + ("\n" if len(lines) > 1 else ""))
+            self._buf = lines[-1]
+        elif len(self._buf) >= len(close):  # keep only what could be the start of the closing tag
+            self._keep(self._buf[:1 - len(close)])
+            self._buf = self._buf[1 - len(close):]
+        if not final:
+            return False
+        if name == "revise":
+            self._drop("a revise still open at the end")
+            self._open, self._state, self._buf = None, "text", ""
+            return False
+        if spec_line(self._buf):
+            self._keep(self._buf)
+            self._buf = ""
+        self._finish(ops)
+        return bool(self._buf)
+
     def _finish(self, ops) -> None:
         name, attrs = self._open
         self._open, self._state = None, "text"
-        if attrs.get("_over"):
-            self._drop(f"an {name} longer than {BODY_CAP} characters")
+        if self._over:
+            self._drop(f"{name} longer than {BODY_CAP} characters")
             return
         self._make(name, attrs, self._body, ops)
-
     def _drop(self, why: str) -> None:
         self.dropped.append(why)
 

@@ -169,3 +169,53 @@ def test_words_counts_tokens_with_a_letter_or_digit():
     assert words("Hi - there, 42 apples!") == 4
     assert words("") == 0
     assert script.words("नमस्ते दुनिया") == 2
+
+
+def strip_ids(ops):
+    return [{k: v for k, v in o.items() if k != "opId"} for o in ops]
+
+
+def same_for_any_chunking(text):
+    whole = run(text)
+    for sizes in ([1], [7], [2, 9, 4]):
+        cut = run(text, sizes)
+        assert (cut[0], strip_ids(cut[1]), cut[2].dropped) == (whole[0], strip_ids(whole[1]), whole[2].dropped), sizes
+    return whole
+
+
+def test_an_over_long_revise_is_dropped_and_never_spoken():
+    speech, ops, s = same_for_any_chunking('<revise id="a">' + "x" * 3000 + "</revise>tail")
+    assert speech == "tail" and ops == [] and len(s.dropped) == 1
+
+
+def test_an_over_long_explain_is_dropped_the_same_way_however_it_arrives():
+    speech, ops, s = same_for_any_chunking("<explain>\n" + "a: b\n" * 700 + "</explain>tail")
+    assert speech == "tail" and ops == [] and len(s.dropped) == 1
+
+
+def test_an_explain_line_without_an_end_does_not_hold_speech_forever():
+    s = Script("r1")
+    s.feed('<explain id="c1" title="T">\na: A\nb: B\n' + "word " * 1000)
+    assert len(s._buf) <= 2048
+    speech, ops, s = same_for_any_chunking('<explain id="c1" title="T">\na: A\nb: B\n' + "word " * 1000)
+    assert speech.startswith("word word") and ops[0]["op"] == "explain"
+
+
+def test_one_over_long_line_in_an_explain_is_prose_however_it_arrives():
+    speech, ops, s = same_for_any_chunking("<explain>\na: " + "x" * 3000 + "</explain>tail")
+    assert speech == "a: " + "x" * 3000 + " tail" and ops == []
+
+
+def test_a_long_tag_with_a_quoted_angle_bracket_ends_where_its_quote_ends():
+    speech, ops, s = same_for_any_chunking('<mark target="' + "a" * 600 + '>b" />tail words here')
+    assert speech == "tail words here" and ops == []
+
+
+def test_a_tag_name_must_end_at_a_space_slash_or_angle_bracket():
+    for text in ('<mark2 target="a"/>x', "<mark-up>x", "<explain_x>x", "<undone/>x"):
+        speech, ops, s = run(text)
+        assert speech == text and ops == [] and s.dropped == [], text
+
+
+def test_crlf_after_a_tag_is_taken_with_it():
+    assert run('Hi.\r\n<undo/>\r\nThere.')[0] == "Hi.\r\nThere."
