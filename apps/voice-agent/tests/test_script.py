@@ -42,7 +42,7 @@ def test_tags_leave_the_speech_and_become_ops():
     speech, ops, s = run(MANGO)
     assert speech == ("Mango and apple are quite different.\nA mango is a stone fruit, with one big seed.\n"
                       "An apple is a pome: the seeds sit in a core.\nAnd look here, seven grams of fibre.")
-    assert [o["op"] for o in ops] == ["explain", "beat", "beat", "mark"]
+    assert [o["op"] for o in ops] == ["mark", "explain"]  # a card goes once its beats are known
     assert s.dropped == []
 
 
@@ -55,32 +55,35 @@ def test_any_chunking_gives_the_same_result():
 
 
 def test_explain_carries_the_compact_spec_as_a_diagram_spec():
-    explain = run(MANGO)[1][0]
+    explain = run(MANGO)[1][1]
     assert explain["opId"] == "c1" and explain["title"] == "Mango vs apple" and explain["layout"] == "row"
     assert explain["spec"] == {
         "layout": "row",
         "nodes": [{"id": "mango", "label": "Mango", "shape": "box", "tone": "plain", "detail": "stone fruit"},
                   {"id": "apple", "label": "Apple", "shape": "ellipse", "tone": "accent", "detail": "pome"}],
         "edges": [{"from": "mango", "to": "apple", "label": "both sweet"}],
-        "beats": [],
+        "beats": [{"reveals": ["mango"]}, {"reveals": ["apple", "mango>apple"]}],
     }
 
 
 def test_each_op_says_its_reply_and_how_many_words_come_before_it():
     _, ops, _ = run(MANGO, reply="r7")
     assert all(o["reply"] == "r7" and o["v"] == 2 for o in ops)
-    assert [o["atWord"] for o in ops] == [6, 6, 16, 27]
+    assert [(o["op"], o["atWord"]) for o in ops] == [("mark", 27), ("explain", 6)]
+    assert ops[1]["beatWords"] == [6, 16]
     assert words("Mango and apple are quite different.") == 6
 
 
-def test_beats_point_at_the_last_card():
-    beats = [o for o in run(MANGO)[1] if o["op"] == "beat"]
-    assert [(b["id"], b["show"]) for b in beats] == [("c1", ["mango"]), ("c1", ["apple", "mango>apple"])]
-    assert beats[0]["opId"] != beats[1]["opId"]
+def test_beats_go_with_the_last_card_and_a_new_card_sends_the_one_before():
+    text = ('<explain id="c1" title="A">\na: A\nb: B\n</explain><beat show="a"/>One. '
+            '<explain id="c2" title="B">\nc: C\nd: D\n</explain>Two. <beat show="c, d"/>Three.')
+    ops = run(text)[1]
+    assert [(o["opId"], [b["reveals"] for b in o["spec"]["beats"]], o["beatWords"]) for o in ops] == [
+        ("c1", [["a"]], [0]), ("c2", [["c", "d"]], [2])]
 
 
 def test_mark_fields_match_the_tool():
-    mark = run(MANGO)[1][-1]
+    mark = run(MANGO)[1][0]
     assert {k: mark[k] for k in ("opId", "target", "kind", "style", "note")} == {
         "opId": "m1", "target": "seven grams of fibre", "kind": "text", "style": "underline", "note": ""}
     connect = run('<mark id="m2" kind="ui" style="connect" target="Price" to="Total" to_kind="text"/>See.')[1][0]

@@ -3,7 +3,9 @@
 The brain writes plain sentences with a tag at the start of the sentence a drawing belongs to: <mark/>, <explain>,
 <beat/>, <revise>, <erase/> and <undo/>. `Script` takes the stream in any chunks and gives back the speech without the
 tags, and the canvas ops (contracts/canvas-ops.json), each with its reply and `atWord`, the number of words spoken in
-the reply before it. Any other "<" is speech. A broken tag is dropped and noted in `dropped`; speech goes on.
+the reply before it. A card goes once its beats are known (at the next card or the end of the reply), with the parts
+each beat shows and the word each starts at (`beatWords`). Any other "<" is speech. A broken tag is dropped and noted
+in `dropped`; speech goes on.
 """
 from __future__ import annotations
 
@@ -79,8 +81,7 @@ class Script:
         self.reply = reply
         self.ids = ids if ids is not None else set()  # every drawing id of the call, so a new one never reuses one
         self.dropped: list[str] = []
-        self.card: str | None = None
-        self._beats = 0
+        self._card: dict | None = None  # the last explain: it goes once its beats are known
         self._buf = ""
         self._state = "text"  # text | head | body | skip
         self._quote: str | None = None  # the quote open in a skipped head
@@ -95,7 +96,11 @@ class Script:
         return self._run(final=False)
 
     def end(self) -> tuple[str, list[dict]]:
-        return self._run(final=True)
+        said, ops = self._run(final=True)
+        if self._card:
+            ops.append(self._card)
+            self._card = None
+        return said, ops
 
     def _run(self, final: bool) -> tuple[str, list[dict]]:
         said, ops = [], []
@@ -244,7 +249,11 @@ class Script:
         op = getattr(self, f"_make_{name}")(a, body)
         if isinstance(op, str):
             self._drop(f"{name}: {op}")
-        else:
+        elif name == "explain":
+            if self._card:
+                ops.append(self._card)
+            self._card = op
+        elif op is not None:
             ops.append(op)
 
     def _make_mark(self, a, _):
@@ -269,17 +278,19 @@ class Script:
         spec = compact_spec(body or "", layout)
         if not spec["nodes"]:
             return "no nodes"
-        self.card, self._beats = self._id(a.get("id")), 0
-        return self._op("explain", self.card, title=a.get("title", "").strip(), layout=layout, spec=spec)
+        return self._op("explain", self._id(a.get("id")), title=a.get("title", "").strip(), layout=layout, spec=spec,
+                        beatWords=[])
 
     def _make_beat(self, a, _):
-        if self.card is None:
+        """A beat joins its card: the parts it shows, and the word at which they show."""
+        if self._card is None:
             return "no card to reveal"
         show = [s.strip() for s in a.get("show", "").split(",") if s.strip()]
         if not show:
             return "nothing to show"
-        self._beats += 1
-        return self._op("beat", f"{self.card}.{self._beats}", id=self.card, show=show)
+        self._card["spec"]["beats"].append({"reveals": show})
+        self._card["beatWords"].append(words(self._spoken))
+        return None
 
     def _make_revise(self, a, body):
         if not a.get("id") or not (body or "").strip():
