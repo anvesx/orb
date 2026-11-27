@@ -386,6 +386,16 @@ def test_a_gemini_session_never_warms_the_llm_and_an_orb_session_does(tmp_path):
     assert llm.warmed == 1
 
 
+def test_a_cascade_session_is_a_cloud_call_too(tmp_path):
+    """The voice core (docs/design/voice-core.md): Gemini ears and mouth, the Claude brain; no local model loads."""
+    c, llm = gemini_app(tmp_path)
+    s = c.post("/v1/sessions", json={"topic": "Open discussion", "config": {"voice_mode": "cascade"}}).json()
+    c.get(f"/v1/sessions/{s['id']}")
+    assert s["config"] == {"voice_mode": "cascade"} and llm.warmed == 0
+    r = gemini_app(tmp_path, key=False)[0].post("/v1/sessions", json={"topic": "T", "config": {"voice_mode": "cascade"}})
+    assert r.status_code == 400 and "GOOGLE_API_KEY" in r.json()["error"]
+
+
 @pytest.mark.parametrize("cfg, why", [
     ({"voice_mode": "telepathy"}, "voice_mode must be one of"),
     ({"voice_mode": "gemini-live", "gemini_model": "gemini-1.0-pro"}, "gemini_model must be one of"),
@@ -448,6 +458,7 @@ def test_gemini_only_refuses_an_orb_voice_session_and_never_warms(tmp_path):
     assert r.status_code == 400 and "Gemini Live only" in r.json()["error"]
     sid = c.post("/v1/sessions", json={"topic": "T"}).json()["id"]  # a session with no config (the worker's PUT)
     assert c.put(f"/v1/sessions/{sid}/config", json={"voice_mode": "gemini-live"}).status_code == 200
+    assert c.put(f"/v1/sessions/{sid}/config", json={"voice_mode": "cascade"}).status_code == 200
     c.get("/v1/sessions")
     assert llm.warmed == 0
 

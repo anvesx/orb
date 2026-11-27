@@ -8,6 +8,8 @@ STT, LLM and TTS pipeline are compared on one line, `turn timing`, written at ea
     tools          name@start+duration per tool, start after the stop, "!" when it failed
     after_tool_ms  the last tool's answer -> orb's first audio
     in_* / out_tokens  the model's context of the turn by kind, and what it wrote
+    brain_ttft_ms, mouth_ttfb_ms  a cascade's brain to its first token and mouth to its first audio (voice-core.md)
+    ops, ops_dropped   the drawings the brain wrote in its reply, and the broken ones
 
 The person's stop comes from a VAD event, which fires `silence_s` after the speech ended. A stop while orb speaks
 (a barge-in) belongs to the next turn; a tool or transcript that lands after the reply belongs to its own turn, and
@@ -42,6 +44,9 @@ class TurnClock:
         self.pauses = self.overlaps = 0
         self.context: dict = {}
         self.out_tokens = 0
+        self.brain_ttft: float | None = None
+        self.mouth_ttfb: float | None = None
+        self.ops = self.ops_dropped = 0
 
     def person(self, state: str, at: float) -> None:
         if self.orb_state == "speaking" or self.first_audio is not None:
@@ -79,12 +84,23 @@ class TurnClock:
         d = m.get("input_token_details") or {}
         if m.get("type") == "llm_metrics":
             self.context = {"in_tokens": m.get("prompt_tokens"), "in_cached": m.get("prompt_cached_tokens")}
+            if self.brain_ttft is None and (m.get("ttft") or 0) > 0:
+                self.brain_ttft = m["ttft"]
             self.out_tokens += m.get("completion_tokens") or 0
         else:
             self.context = {"in_tokens": m.get("input_tokens"), "in_audio": d.get("audio_tokens"),
                             "in_image": d.get("image_tokens"), "in_text": d.get("text_tokens"),
                             "in_cached": d.get("cached_tokens")}
             self.out_tokens += m.get("output_tokens") or 0
+
+    def spoke(self, m: dict) -> None:
+        """A TTS request's metrics: the first one of the turn is the mouth's first audio."""
+        if self.mouth_ttfb is None and (m.get("ttfb") or 0) > 0:
+            self.mouth_ttfb = m["ttfb"]
+
+    def drew(self, ops: int, dropped: int) -> None:
+        self.ops += ops
+        self.ops_dropped += dropped
 
     def replied(self, interrupted: bool, at: float, e2e_s: float | None = None) -> dict:
         self.turn += 1
@@ -101,6 +117,9 @@ class TurnClock:
             "lk_e2e_ms": round(e2e_s * 1000) if e2e_s is not None else None,
             "in_tokens": None, "in_audio": None, "in_image": None, "in_text": None, "in_cached": None,
             **self.context, "out_tokens": self.out_tokens,
+            "brain_ttft_ms": round(self.brain_ttft * 1000) if self.brain_ttft is not None else None,
+            "mouth_ttfb_ms": round(self.mouth_ttfb * 1000) if self.mouth_ttfb is not None else None,
+            "ops": self.ops, "ops_dropped": self.ops_dropped,
         }
         log.info("turn timing", extra={"session": self.sid, **line})
         if self.bench:

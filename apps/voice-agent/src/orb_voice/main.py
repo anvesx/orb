@@ -21,7 +21,7 @@ from pathlib import Path
 import httpx
 from livekit import agents, rtc
 from livekit.agents import (NOT_GIVEN, Agent, AgentServer, AgentSession, APIConnectOptions, JobContext, JobProcess,
-                            inference, room_io)
+                            inference, room_io, utils)
 from livekit.agents import telemetry as lk_telemetry
 from livekit.agents import tts as lk_tts
 from livekit.agents.voice.agent_session import SessionConnectOptions, VoiceActivityVideoSampler
@@ -29,10 +29,13 @@ from livekit.plugins import silero
 
 from orb_core import gemini, telemetry
 from orb_core.rooms import session_for
-from orb_voice import gemini_live
+from orb_voice import cascade, gemini_live
+from orb_voice.brain import BrainLLM
+from orb_voice.providers.claude_brain import ClaudeBrain
+from orb_voice.providers.gemini_speech import Ears, mouth
 from orb_voice.config import Settings, check_livekit, load_repo_env
 from orb_voice.gemini_turns import GeminiTurns
-from orb_voice.screen_tools import ScreenTools
+from orb_voice.screen_tools import READ, ScreenTools
 from orb_voice.turn_clock import TurnClock
 from orb_voice.plugins import (FirstClauseTokenizer, LiveSTT, OrbLLM, OrbSTT, OrbTTS, TurnTracker, polish_text,
                                stt_engines_info)
@@ -153,6 +156,9 @@ async def entry(ctx: JobContext) -> None:
     if cfg.get("voice_mode") == "gemini-live":
         await gemini_call(ctx, http, s, sid, cfg, bench, drains, vad)
         return
+    if cfg.get("voice_mode") == "cascade":
+        await cascade_call(ctx, http, s, sid, cfg, bench, drains, vad)
+        return
     stt_engine = cfg.get("stt_engine") or s.stt_engine
     cloud_engines, default_stt = await stt_engines_info(http, s.speech_url)
     stt_name = stt_engine or default_stt or "default"
@@ -270,6 +276,8 @@ def watch(session: AgentSession, bench: Bench, sid: str, s: Settings, clock: Tur
             log.info("metrics", extra={"session": sid, **flat(m)})
         if m.get("type") in ("realtime_model_metrics", "llm_metrics"):
             clock.usage(m)
+        elif m.get("type") == "tts_metrics":
+            clock.spoke(m)
         bench.send("metrics", metrics=m)
 
     @session.on("conversation_item_added")
@@ -383,6 +391,108 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
     bench.send("session", session=sid, stt="gemini (in the model)", llm=opts["model"], tts="gemini",
                voice=opts["voice"], vad="gemini server", turn="gemini server", personas=turns.personas,
                search=bool(cfg.get("gemini_search")), screen=bool(screen))
+
+
+async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid: str, cfg: dict, bench: Bench,
+                       drains: list, vad) -> None:
+    """A voice core call (docs/design/voice-core.md): Gemini hears, Claude writes what orb says and draws, Gemini
+    speaks. No local model loads but Silero and the turn detector."""
+    log.warning("voice core: the audio goes to Google, the words to Claude", extra={"session": sid,
+                                                                                    "brain": s.brain_model})
+    try:
+        instructions = await gemini_live.fetch_instructions(http, s.agent_url, sid)
+    except (httpx.HTTPError, KeyError, ValueError) as e:
+        log.warning("voice core: no session instructions, the voice rules only", extra={"session": sid, "error": str(e)})
+        instructions = gemini.VOICE_RULES.strip()
+    shared = bool(cfg.get("gemini_screen"))
+    brain = ClaudeBrain(instructions + "\n" + cascade.rules(shared), model=s.brain_model)
+    opening = asyncio.create_task(brain.open())
+    clock = TurnClock(sid, bench, s.vad_min_silence)
+    screen = ScreenTools(ctx.room, sid, bench, s.log_text, clock) if shared else None
+    reading: dict = {"task": None}  # the screen, read when the person stops (the app has read ahead, LAT-5)
+
+    async def screen_now() -> str | None:
+        task = reading["task"]
+        return cascade.screen_text(await asyncio.shield(task)) if task else None
+
+    tracker = TurnTracker()
+    thinker = BrainLLM(brain, tracker=tracker, screen=screen_now if screen else None, model=s.brain_model)
+    voice = cfg.get("gemini_voice") if cfg.get("gemini_voice") in gemini.VOICES else gemini.DEFAULT_VOICE
+    vocabulary = [t.strip() for t in s.stt_vocabulary.split(",") if t.strip()]
+    session = AgentSession(
+        stt=Ears(vocabulary=vocabulary or None),
+        vad=vad,
+        llm=thinker,
+        tts=mouth(voice, first_clause=s.first_clause, first_max=s.first_max),
+        use_tts_aligned_transcript=True,  # each line's words reach the app when its audio starts
+        turn_handling={
+            "turn_detection": inference.TurnDetector(version="v1-mini"),
+            "endpointing": {"min_delay": s.min_delay, "max_delay": s.max_delay},
+            "interruption": {"mode": "vad", "min_duration": s.min_interruption, "min_words": s.min_interruption_words,
+                             "false_interruption_timeout": 2.0, "resume_false_interruption": True},
+            # the early reply is thrown away when the person goes on; its audio would cost a cloud call each time
+            "preemptive_generation": {"enabled": s.preemptive, "preemptive_tts": False},
+        },
+        conn_options=SessionConnectOptions(llm_conn_options=APIConnectOptions(max_retry=0, timeout=30.0)),
+    )
+    watch(session, bench, sid, s, clock)
+
+    def to_app(op: dict) -> None:
+        if screen:
+            screen.draw(op["op"], op, timed=op["op"] not in ("play", "cut"))
+
+    def tell(tool: str, answer: str) -> None:  # the next message tells the brain; nothing is said mid-reply
+        if tool in ("play", "cut"):
+            return
+        try:
+            why = json.loads(answer).get("why") or json.loads(answer).get("error")
+        except (ValueError, AttributeError):
+            why = None
+        thinker.note(f"Your {tool} did not work{': ' + why.rstrip('.') if why else ''}.")
+
+    if screen:
+        screen.on_failure = tell
+        drains.append(screen.drain)
+    drains.append(brain.close)
+
+    @session.on("user_state_changed")
+    def _stopped(ev) -> None:
+        if screen and ev.new_state == "listening":
+            reading["task"] = asyncio.create_task(screen.call(READ, {}, "screen"))
+
+    @session.on("agent_state_changed")
+    def _speaking(ev) -> None:
+        if ev.new_state != "speaking":
+            return
+        tracker.played()
+        handle = session.current_speech
+        if handle is None:
+            return
+        to_app({"v": 2, "op": "play", "opId": utils.shortuuid("p"), "reply": handle.id})
+        handle.add_done_callback(lambda h: h.interrupted and to_app(
+            {"v": 2, "op": "cut", "opId": utils.shortuuid("c"), "reply": h.id}))
+
+    failed = {"said": 0}
+
+    @session.on("error")
+    def _error(ev) -> None:
+        err = getattr(ev, "error", ev)
+        log.error("voice core error", extra={"session": sid, "recoverable": getattr(err, "recoverable", None),
+                                             "error": str(getattr(err, "error", err))})
+        if not getattr(err, "recoverable", True) and failed["said"] < 3:
+            failed["said"] += 1
+            session.say("Sorry, I lost that. Could you say it again?", add_to_chat_ctx=False)
+
+    try:
+        await asyncio.wait_for(opening, 20)
+    except Exception as e:  # no Claude login on this Mac, or the CLI is missing
+        log.error("voice core: the brain did not start", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
+        bench.send("error", error="orb's brain (Claude) did not start: is the Claude app or CLI signed in?")
+        return
+    agent = cascade.ScriptAgent(instructions, to_app, clock.drew)
+    await session.start(room=ctx.room, agent=agent)
+    bench.send("session", session=sid, stt="gemini (transcribe)", llm=f"claude ({s.brain_model})", tts="gemini",
+               voice=voice, vad="silero", turn="livekit v1-mini", screen=bool(screen))
 
 
 def main() -> None:

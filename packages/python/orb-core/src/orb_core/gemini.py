@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import os
 
-MODES = ("orb", "gemini-live")
+MODES = ("orb", "gemini-live", "cascade")
+CLOUD_MODES = ("gemini-live", "cascade")  # no local model runs; Gemini hears (cascade: Claude thinks, Gemini speaks)
 MODELS = ("gemini-3.8-live", "gemini-3.8-live-extended-thinking")
 DEFAULT_MODEL = MODELS[0]
 VOICES = ("Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina",

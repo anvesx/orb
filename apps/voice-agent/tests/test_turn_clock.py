@@ -163,3 +163,21 @@ def test_a_cascaded_llms_metrics_count_too():
 def test_livekits_own_latency_is_kept_beside_ours():
     c, _ = clock()
     assert c.replied(interrupted=False, at=1.0, e2e_s=1.234)["lk_e2e_ms"] == 1234
+
+
+def test_a_cascade_turn_logs_each_parts_time_and_its_drawings():
+    """The voice core (voice-core.md section 7): the brain's first token, the mouth's first audio, the drawings."""
+    c, _ = clock(silence=0.0)
+    c.person("speaking", 1.0)
+    c.person("listening", 2.0)
+    c.usage({"type": "llm_metrics", "ttft": 0.81, "prompt_tokens": 3000, "prompt_cached_tokens": 2900,
+             "completion_tokens": 40})
+    c.spoke({"type": "tts_metrics", "ttfb": 0.77})
+    c.spoke({"type": "tts_metrics", "ttfb": 0.5})  # the second line of the reply: not the first audio
+    c.drew(ops=3, dropped=1)
+    c.orb("speaking", 3.9)
+    line = c.replied(interrupted=False, at=6.0)
+    assert line["brain_ttft_ms"] == 810 and line["mouth_ttfb_ms"] == 770
+    assert line["ops"] == 3 and line["ops_dropped"] == 1 and line["in_cached"] == 2900
+    nxt = c.replied(interrupted=False, at=7.0)
+    assert nxt["brain_ttft_ms"] is None and nxt["ops"] == 0

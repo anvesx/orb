@@ -48,7 +48,7 @@ class ScreenTools:
                 return p.identity
         return None
 
-    async def call(self, method: str, payload: dict, tool: str = READ_TOOL) -> str:
+    async def call(self, method: str, payload: dict, tool: str = READ_TOOL, timed: bool = True) -> str:
         identity = self.app()
         if identity is None:
             return json.dumps({"error": NOT_SHARED})
@@ -64,7 +64,7 @@ class ScreenTools:
                    else "the screen's text was too long to send" if e.code == rtc.RpcError.ErrorCode.RESPONSE_PAYLOAD_TOO_LARGE
                    else e.message or "orb's app could not do it")
             out = json.dumps({"error": why})
-            if self.clock:
+            if self.clock and timed:
                 self.clock.tool(tool, started, round((time.perf_counter() - t0) * 1000), False)
             return out
         ms = round((time.perf_counter() - t0) * 1000)
@@ -72,13 +72,13 @@ class ScreenTools:
         log.info("screen tool", extra={"session": self.sid, "method": method, "tool": tool, "ms": ms, "ok": ok,
                                        "op": payload.get("op"), "bytes": len(out),
                                        **({"payload": payload, "answer": out[:200]} if self.log_text else {})})
-        if self.clock:
+        if self.clock and timed:
             self.clock.tool(tool, started, ms, ok)
         if self.bench:
             self.bench.send("screen_tool", method=method, tool=tool, ms=ms, ok=ok)
         return out
 
-    def draw(self, tool: str, op: dict) -> ToolResult:
+    def draw(self, tool: str, op: dict, timed: bool = True) -> ToolResult:
         """Sends one canvas op after the ones before it ("erase last" means the newest drawing) and answers at once:
         LiveKit waits for a running tool before the model's next words can play."""
         prev = self._last_draw
@@ -86,7 +86,7 @@ class ScreenTools:
         async def run() -> str:
             if prev is not None and not prev.done():
                 await asyncio.wait([prev])
-            out = await self.call(CANVAS, op, tool)
+            out = await self.call(CANVAS, op, tool, timed)
             if failed(out):
                 log.info("drawing failed: the model is told", extra={"session": self.sid, "tool": tool,
                                                                     "op_id": op["opId"]})

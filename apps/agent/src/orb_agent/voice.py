@@ -122,16 +122,17 @@ class VoiceChannel:
         why = gemini.check(config.voice_mode, config.gemini_model, config.gemini_voice, bool(config.gemini_personas))
         if why:
             raise HTTPException(400, why)
-        if self.gemini_only and config.voice_mode != "gemini-live" and (config.voice_mode or config.stt_engine or config.tts_engine):
+        if self.gemini_only and config.voice_mode not in gemini.CLOUD_MODES and (config.voice_mode or config.stt_engine or config.tts_engine):
             raise HTTPException(400, "This orb runs for Gemini Live only (scripts/dev.sh --gemini): choose Mode > "
                                      "Gemini Live, or restart scripts/dev.sh without --gemini for the orb pipeline.")
-        if config.voice_mode == "gemini-live" and not self.gemini_available():
-            raise HTTPException(400, f"Gemini Live needs {gemini.KEY} in the repo .env (a Gemini API key). "
+        if config.voice_mode in gemini.CLOUD_MODES and not self.gemini_available():
+            name = "Gemini Live" if config.voice_mode == "gemini-live" else "The voice core"
+            raise HTTPException(400, f"{name} needs {gemini.KEY} in the repo .env (a Gemini API key). "
                                      "Set it and restart scripts/dev.sh.")
 
     def warms(self, config: dict) -> bool:
         # a Gemini Live call never uses the LLM of the session: warming it would load gigabytes for nothing
-        return config.get("voice_mode") != "gemini-live" and not self.gemini_only
+        return config.get("voice_mode") not in gemini.CLOUD_MODES and not self.gemini_only
 
     async def status(self) -> dict | None:
         voice, probe = self.voice, self.probe
