@@ -41,9 +41,9 @@ Gemini Live stays as a mode. Nothing that works today is removed.
                                                                          ┌───┴───────────────────────┐
                                                                          ▼                           ▼
                                                                     Mouth (TTS per line)      canvas ops with reply id
-                                                                         │                    and at_word ──RPC──▶ app:
+                                                                         │                    and atWord ──RPC──▶ app:  
  speaker ◀════════ audio + aligned lk.transcription ════════════════════┘                    grounds and lays out now,
- Pacer: reveals each item when the caption's word count reaches its at_word ◀════════════════ holds it until then
+ WordGate: shows each item when the caption's word count reaches its atWord ◀════════════════ holds it until then
 ```
 
 Every step reports to `TurnClock`: one `turn timing` line per reply, as today, plus the marks of section 7.
@@ -98,7 +98,7 @@ mango -> apple: both sweet
 |---|---|
 | `<mark id kind style target [note] [to to_kind]/>` | canvas op `mark`, fields as the Gemini tool |
 | `<explain id title layout>lines</explain>` | canvas op `explain` with an inline spec, so the app lays it out at once and calls no writer |
-| `<beat show="ids"/>` | reveal those nodes and edges of the last card |
+| `<beat show="ids"/>` | joins the last card: those nodes and edges show from this word |
 | `<revise id>change</revise>`, `<erase id/>`, `<undo/>` | the canvas ops of the same names |
 
 **The compact spec.** One line per node, `id: Label | detail`, and one per edge, `from -> to: label`. Shapes and tones
@@ -113,18 +113,27 @@ take their defaults; an optional `[shape, tone]` after the label sets them. Abou
 - **A broken tag is dropped and logged; speech goes on.** This covers bad attributes, an explain with no nodes, and a
   tag still open at the end of the reply. `<explain>` closes at `</explain>` or at 2 KB.
 - **The brain chooses the ids** (`m1`, `c1`), so it can later erase or revise what it drew.
-- **Each op carries `reply` and `at_word`.** `reply` is the reply's id, and `at_word` is the number of spoken words in
-  the reply before the tag.
-- **Ops go to the app as soon as they are parsed**, in order. The app grounds a mark and lays out a card early, but
-  shows nothing until its reply is playing and the caption has reached `at_word`.
+- **Each op carries `reply` and `atWord`.** `reply` is the id of the reply's speech (LiveKit's speech handle), and
+  `atWord` is the number of spoken words in the reply before the tag. Words are whitespace-separated tokens with a
+  letter or a digit, counted the same way by the worker and the app.
+- **A mark goes to the app as soon as it is parsed**, so the app grounds it while the words before it play.
+- **A card goes once its beats are known**: at the next card or at the end of the reply, with `spec.beats` (the parts
+  each beat shows) and `beatWords` (the word each beat starts at). The brain writes faster than orb speaks, so the card
+  is usually there before its words are said; when it is late, what is due shows at once.
+- **The app shows nothing until its reply plays.** The worker sends `play` when a reply's audio starts and `cut` when
+  the person cuts it off. The app's `WordGate` shows each held drawing when the playing reply's captions reach its
+  word, drops a reply that never plays (LiveKit threw it away) or is cut, and shows what is left 0.6 s after orb
+  stops, so a count that runs short still draws everything.
+- **The contract** `contracts/canvas-ops.json` (`voice_core`) is made by the parser from `voice_core_script` and
+  decoded by the app; a test on each side keeps them equal.
 
 ## 5. A turn, step by step
 
 1. **The person speaks.** Silero VAD sees speech start and the ears get `activity_start`. When VAD sees the end, the
    ears get `activity_end` and the final words arrive about 0.5 s later. At the same moment the app reads the screen
-   ahead (LAT-5) and pushes the result to the worker. The worker never waits more than 150 ms for it, and never calls
-   `read_screen` during a reply.
-2. **The turn ends** when LiveKit's turn detector agrees. With preemptive generation on, the brain has already started
+   ahead (LAT-5), and the worker asks for that read at the same moment. The brain's message waits at most 150 ms for it,
+   and no `read_screen` happens during a reply.
+2. **The turn ends** when LiveKit's turn detector agrees. With preemptive generation on (its audio off), the brain has already started
    on the final words. If the turn goes on and the words change, LiveKit drops that reply. The brain is then told, at
    the head of the next message, "Ignore your last answer: I wasn't done. I said: …". This is one line and keeps the
    session; forking a session would cost a new process.
@@ -134,9 +143,9 @@ take their defaults; an optional `[shape, tone]` after the label sets them. Abou
 4. **The brain streams.** The parser yields speech text and sends ops.
 5. **The mouth speaks.** LiveKit's sentence tokenizer cuts the speech into lines (the first one short), and the mouth
    speaks each line. `use_tts_aligned_transcript` puts each line's text on `lk.transcription` when its audio starts.
-6. **The app reveals** each held item when the caption's word count reaches its `at_word`.
-7. **On an interruption** LiveKit stops the audio. The worker sends `reply_cut {reply, at_word}`, and the app drops
-   every item of that reply that has not been shown yet. The brain session is interrupted and read through to its end
+6. **The app reveals** each held item when the caption's word count reaches its `atWord`.
+7. **On an interruption** LiveKit stops the audio. The worker sends `cut {reply}`, and the app drops every item of that
+   reply that has not been shown yet. The brain session is interrupted and read through to its end
    before the next message goes out, so two replies never mix. The next message starts with what was actually said,
    which drawings were shown, and any marks that could not be found.
 
@@ -215,11 +224,11 @@ Python, `apps/voice-agent/src/orb_voice/`:
 The voice mode `cascade` joins `gemini-live` in the session config.
 
 Swift, `apps/mac/Sources/OrbKit/`:
-- ops carry `reply` and `at_word`;
+- ops carry `reply` and `atWord`;
 - `explain` takes an inline spec;
-- a new `Reveals` reducer holds the items per reply and reveals them by word count, and drops them on `reply_cut`;
+- `WordGate` (`OrbKit/Pacing`) holds the drawings per reply and shows them by word count, and drops them on `cut`;
 - the cue-matching Pacer stays for Gemini Live;
-- the late-card fix: a card that is ready after orb stopped shows all its beats.
+- Settings › Voice › Engine: Live (Gemini Live) or Claude (this core), from the next call.
 
 ## 10. Tickets
 
@@ -227,9 +236,9 @@ Swift, `apps/mac/Sources/OrbKit/`:
 |---|---|---|
 | VC-0 | This doc and decision 0024 | committed |
 | VC-1 | Bench (`voice_core_bench.py`): ears, brain, mouth on real services | numbers in section 3 ✓ |
-| VC-2 | `script.py`, TDD: tags across chunk boundaries, only known tags, compact spec, `at_word`, broken tags dropped | pytest |
-| VC-3 | `brain.py` + Claude adapter, TDD with a fake session: options isolated, one message per turn, the notes (cut off, ignored, failed marks), interrupt-and-drain, usage to the clock | pytest |
-| VC-4 | ears adapter (activity from VAD) and mouth, TDD with fakes; bench rerun through the adapter | pytest; `ears_final_ms` ≤ 650 ms on the clips |
-| VC-5 | `cascade.py`: session, turn end, preemptive generation, aligned transcript, ops with `reply`/`at_word`, screen push, `reply_cut`, `TurnClock` marks | pytest with fakes |
-| VC-6 | App: ops with `reply`/`at_word`, inline spec, the `Reveals` reducer, the late-card fix, the screen push | swift test |
+| VC-2 | `script.py`, TDD: tags across chunk boundaries, only known tags, compact spec, `atWord`, broken tags dropped; fuzzed for chunk-invariance and bounded buffers | pytest ✓ |
+| VC-3 | `brain.py` + Claude adapter, TDD with a fake session: options isolated, one message per turn, the notes (cut off, ignored, failed marks), one reply at a time, interrupt-and-drain, a dead session opened again | pytest ✓; live check: a cut reply drained, the next one clean |
+| VC-4 | ears adapter (activity from LiveKit's flush, reconnect on drops) and mouth, TDD with fakes | pytest ✓; live: finals 423 to 597 ms after the flush, five turns 0.3 s apart |
+| VC-5 | `cascade.py` + `cascade_call`: session, turn end, preemptive generation, aligned transcript, ops with `reply`/`atWord`, the screen read at the stop, `play`/`cut`, `TurnClock` marks | pytest ✓ |
+| VC-6 | App: ops with `reply`/`atWord`, inline spec, `WordGate`, the engine setting | swift test ✓ |
 | VC-7 | Shortening from the record, docs (LLDs, README), the person's live call and the latency levers | the person's test; `turn timing` against Gemini Live |

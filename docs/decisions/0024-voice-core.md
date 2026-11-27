@@ -12,7 +12,7 @@ Date: 2026-11-27 · Status: proposed
   Each is an adapter behind a provider-neutral seam. No fallbacks in v1: they come when failure rates are measured.
 - The brain writes speech and drawing as one stream: plain sentences, with `<mark/>`, `<explain>`, `<beat/>`,
   `<revise>`, `<erase/>` and `<undo/>` tags at the start of the sentence they belong to. A streaming parser in the
-  worker removes the tags from the speech and sends canvas ops, each with its reply id and `at_word`, the number of
+  worker removes the tags from the speech and sends canvas ops, each with its reply id and `atWord`, the number of
   spoken words before it. The app prepares each drawing at once and shows it when the aligned caption reaches that
   word; an interruption drops what was not shown.
 - A diagram's spec comes inline, in a compact line syntax (about 50 tokens); the separate diagram writer is not called

@@ -20,6 +20,8 @@ in local voice. **On 2026-10-22** the voice worker moved to LiveKit Agents, and 
                        │                    Gemini Live:   │  one Google model hears, thinks and speaks;
                        │                                   │  with "orb personas" it asks the brain before each
                        │                                   │  reply (a tool); it can also search Google
+                       │                    voice core:    │  Gemini hears, Claude (your own login) writes what
+                       │                                   │  orb says and draws, Gemini speaks each line
                        ▼                                   ▼
  AGENT SERVICE   apps/agent (:8100) · one HTTP API: sessions · turns ─▶ NDJSON events
                  server.py: brain routes          voice.py: LiveKit tokens · Gemini Live settings
@@ -52,6 +54,8 @@ make test       # 189 tests, no network, no API cost
 make dev        # every service; open http://127.0.0.1:8100: the voice call (an orb) and the bench tools are tabs of one page
 make dev-gemini # Gemini Live only: LiveKit, the agent service and the voice worker, no local models
 make mac-run    # build and open orb for Mac (apps/mac); talk with ⌥ Space while make dev-gemini runs
+                # Settings > Voice > Engine: "Claude" is the voice core (docs/design/voice-core.md); it needs the
+                # Claude app or CLI signed in on this Mac
 make e2e        # in a second terminal: a synthetic person talks to the voice agent
 make check      # start every service, test them (unit, live and voice end to end), and stop them: about 4 minutes
 make bench      # the git-ignored test audio for the bench (once)
