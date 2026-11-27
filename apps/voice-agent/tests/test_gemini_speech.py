@@ -87,3 +87,43 @@ def test_ears_send_activity_from_livekits_flush_and_give_interims_and_finals():
     assert cfg.realtime_input_config.automatic_activity_detection.disabled
     assert cfg.input_audio_transcription.custom_vocabulary == ["orb"]
     assert live.model == "gemini-3.5-transcribe-live"
+
+
+def test_a_dropped_session_reconnects_instead_of_going_deaf():
+    from livekit.agents import APIConnectOptions
+
+    lives = [FakeLive(), FakeLive()]
+    calls = []
+
+    def connect(model, config):
+        live = lives[len(calls)]
+        calls.append(live)
+        session = live.connect(model, config)
+        if len(calls) == 1:  # the provider closes the first session (its 10-minute cap, a network drop)
+            async def dead():
+                raise ConnectionError("socket closed")
+                yield
+            session.receive = dead
+        return session
+
+    async def go():
+        stream = Ears(connect=connect).stream(conn_options=APIConnectOptions(max_retry=2, retry_interval=0.01))
+        events = []
+
+        async def read():
+            async for ev in stream:
+                events.append(ev)
+
+        reader = asyncio.create_task(read())
+        stream.push_frame(frame())
+        await asyncio.sleep(0.2)
+        stream.push_frame(frame())
+        stream.flush()
+        await asyncio.sleep(0.1)
+        stream.end_input()
+        await asyncio.wait_for(reader, 3)
+        return events
+
+    events = asyncio.run(go())
+    assert len(calls) == 2
+    assert any(e.alternatives and e.alternatives[0].text == "draw a mango" for e in events)

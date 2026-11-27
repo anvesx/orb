@@ -199,3 +199,72 @@ def test_no_first_token_in_time_is_an_error_and_the_reply_is_stopped():
     brain = Recorder(wait=1.0)
     with pytest.raises(APIError):
         run_llm(brain, chat(("user", "hi")), first_timeout=0.05)
+
+
+def test_a_new_reply_waits_until_the_cut_one_is_read_to_its_end():
+    """LiveKit drops an early reply and starts the next in the same tick: the two never share the session."""
+    fake = FakeClient([[delta("A1")], [delta("B1"), result()]], delay=0.01)
+
+    async def go():
+        brain = ClaudeBrain("sys", client=fake)
+        await brain.open()
+
+        async def consume(tag):
+            return [x async for x in brain.reply(tag)]
+
+        a = asyncio.create_task(consume("A"))
+        await asyncio.sleep(0.03)
+        a.cancel()
+        b = asyncio.create_task(consume("B"))
+        await asyncio.sleep(0.02)
+        sent_while_draining = list(fake.sent)
+        await fake.queue.put(result())  # the CLI ends the interrupted reply
+        out = await asyncio.wait_for(b, 2)
+        return sent_while_draining, out
+
+    sent, out = asyncio.run(go())
+    assert sent == ["A"] and fake.interrupts == 1 and out[0] == "B1"
+
+
+def test_a_cancelled_wait_never_breaks_the_brain():
+    class Stuck(FakeClient):
+        async def interrupt(self):
+            await asyncio.sleep(10)
+
+    fake = Stuck([[delta("A1")], [delta("C1"), result()]])
+
+    async def go():
+        brain = ClaudeBrain("sys", factory=lambda: fake, drain_timeout=0.1)  # a stuck session is opened again
+        await brain.open()
+        r = brain.reply("A")
+        await anext(r)
+        await r.aclose()
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(anext(brain.reply("B")), 0.02)  # LiveKit gives up on B while A drains
+        return [x async for x in brain.reply("C") if isinstance(x, str)]
+
+    assert asyncio.run(go()) == ["C1"]
+
+
+def test_a_session_that_dies_is_an_error_and_the_next_reply_opens_a_new_one():
+    first = FakeClient([[delta("A1")]])  # the CLI exits: no result message
+    second = FakeClient([[delta("B1"), result()]])
+    made = iter([first, second])
+
+    async def go():
+        brain = ClaudeBrain("sys", factory=lambda: next(made))
+        await brain.open()
+        with pytest.raises(claude_brain.BrainError):
+            [x async for x in brain.reply("A")]
+        return [x async for x in brain.reply("B") if isinstance(x, str)]
+
+    async def ends_early(self):  # the fake's stream ends after the queued messages, as a dead CLI's does
+        while not self.queue.empty():
+            yield await self.queue.get()
+
+    FakeClient.receive_response, original = ends_early, FakeClient.receive_response
+    try:
+        assert asyncio.run(go()) == ["B1"]
+    finally:
+        FakeClient.receive_response = original
+    assert first.closed and second.connected

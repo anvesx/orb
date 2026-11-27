@@ -413,7 +413,11 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
 
     async def screen_now() -> str | None:
         task = reading["task"]
-        return cascade.screen_text(await asyncio.shield(task)) if task else None
+        try:
+            return cascade.screen_text(await asyncio.shield(task)) if task else None
+        except Exception as e:  # the brain goes on without the screen
+            log.info("screen read failed", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
+            return None
 
     tracker = TurnTracker()
     thinker = BrainLLM(brain, tracker=tracker, screen=screen_now if screen else None, model=s.brain_model)
@@ -457,7 +461,9 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
 
     @session.on("user_state_changed")
     def _stopped(ev) -> None:
-        if screen and ev.new_state == "listening":
+        if screen and ev.new_state == "listening":  # each stop replaces the read of the last one
+            if reading["task"] and not reading["task"].done():
+                reading["task"].cancel()
             reading["task"] = asyncio.create_task(screen.call(READ, {}, "screen"))
 
     @session.on("agent_state_changed")
@@ -479,7 +485,8 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
         err = getattr(ev, "error", ev)
         log.error("voice core error", extra={"session": sid, "recoverable": getattr(err, "recoverable", None),
                                              "error": str(getattr(err, "error", err))})
-        if not getattr(err, "recoverable", True) and failed["said"] < 3:
+        # only the brain's failure is said: when the mouth fails, it can't say anything
+        if not getattr(err, "recoverable", True) and getattr(err, "type", "") == "llm_error" and failed["said"] < 3:
             failed["said"] += 1
             session.say("Sorry, I lost that. Could you say it again?", add_to_chat_ctx=False)
 

@@ -14,7 +14,6 @@ from typing import Any, Callable
 
 from google import genai
 from google.genai import types
-from google.genai.errors import APIError
 from livekit import rtc
 from livekit.agents import APIConnectionError, APIConnectOptions, LanguageCode, stt, tts
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, NOT_GIVEN, NotGivenOr
@@ -74,23 +73,31 @@ class _EarsStream(stt.RecognizeStream):
         self._settled.set()
 
     async def _run(self) -> None:
+        """One live session. Any failure, or the provider closing the session while the call goes on, is a retryable
+        connection error, so LiveKit opens a new session: a stream that ends quietly would leave the call deaf."""
+        self._settled.set()
         try:
             async with self._ears._connect(model=self._ears._model, config=self._ears.config()) as session:
                 send = asyncio.create_task(self._send(session))
                 receive = asyncio.create_task(self._receive(session))
                 try:
                     await asyncio.wait([send, receive], return_when=asyncio.FIRST_COMPLETED)
-                    if send.done() and self._closing and not receive.done():  # the last activity's words
-                        await asyncio.wait([receive], timeout=2.0)
+                    if send.done() and not send.exception() and self._closing and not receive.done():
+                        await asyncio.wait([receive], timeout=2.0)  # the last activity's words
+                    closed_early = receive.done() and not send.done()
                 finally:
                     for t in (send, receive):
                         t.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await asyncio.gather(send, receive, return_exceptions=True)
-                if send.done() and not send.cancelled() and send.exception():
-                    raise send.exception()
-        except APIError as e:
-            raise APIConnectionError(f"ears: {type(e).__name__}") from None
+                    await asyncio.gather(send, receive, return_exceptions=True)
+                for t in (send, receive):
+                    if not t.cancelled() and t.exception():
+                        raise t.exception()
+                if closed_early:
+                    raise APIConnectionError("ears: the session closed", retryable=True)
+        except (APIConnectionError, asyncio.CancelledError):
+            raise
+        except Exception as e:
+            raise APIConnectionError(f"ears: {type(e).__name__}", retryable=True) from None
 
     async def _send(self, session) -> None:
         active = False
