@@ -23,7 +23,7 @@ public struct SourceUse: Codable, Equatable, Sendable {
     public var whole: Bool
 }
 
-/// The voice settings of a session. v1 calls are Gemini Live (decision 0019).
+/// The voice settings of a session: Gemini Live, or the voice core ("cascade", decision 0024).
 public struct SessionConfig: Codable, Equatable, Sendable {
     public var voiceMode = "gemini-live"
     public var geminiModel: String?
@@ -32,8 +32,9 @@ public struct SessionConfig: Codable, Equatable, Sendable {
     public var geminiSearch: Bool?
     public var geminiScreen: Bool?
 
-    public init(geminiModel: String? = nil, geminiVoice: String? = nil, geminiPersonas: Bool? = nil,
-                geminiSearch: Bool? = nil, geminiScreen: Bool? = nil) {
+    public init(voiceMode: String = "gemini-live", geminiModel: String? = nil, geminiVoice: String? = nil,
+                geminiPersonas: Bool? = nil, geminiSearch: Bool? = nil, geminiScreen: Bool? = nil) {
+        self.voiceMode = voiceMode
         self.geminiModel = geminiModel
         self.geminiVoice = geminiVoice
         self.geminiPersonas = geminiPersonas

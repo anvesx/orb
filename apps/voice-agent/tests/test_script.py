@@ -66,6 +66,12 @@ def test_explain_carries_the_compact_spec_as_a_diagram_spec():
     }
 
 
+def test_a_card_without_a_layout_gets_one_the_app_knows():
+    small = run('<explain id="c1" title="T">\na: A\nb: B\n</explain>x')[1][0]
+    big = run('<explain id="c2" title="T">\n' + "".join(f"n{i}: N{i}\n" for i in range(6)) + '</explain>x')[1][0]
+    assert (small["layout"], small["spec"]["layout"], big["spec"]["layout"]) == ("auto", "row", "grid")
+
+
 def test_each_op_says_its_reply_and_how_many_words_come_before_it():
     _, ops, _ = run(MANGO, reply="r7")
     assert all(o["reply"] == "r7" and o["v"] == 2 for o in ops)
@@ -222,3 +228,12 @@ def test_a_tag_name_must_end_at_a_space_slash_or_angle_bracket():
 
 def test_crlf_after_a_tag_is_taken_with_it():
     assert run('Hi.\r\n<undo/>\r\nThere.')[0] == "Hi.\r\nThere."
+
+
+def test_the_shared_contract_is_what_the_parser_makes():
+    """contracts/canvas-ops.json "voice_core": the app decodes the same ops (CanvasContractTests)."""
+    import json
+    from pathlib import Path
+    contract = json.loads((Path(__file__).parents[3] / "contracts" / "canvas-ops.json").read_text())
+    ops = run(contract["voice_core_script"], reply="speech_a")[1]
+    assert ops == [o for o in contract["voice_core"] if o["op"] not in ("play", "cut")]

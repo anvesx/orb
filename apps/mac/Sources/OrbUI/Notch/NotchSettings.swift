@@ -216,7 +216,16 @@ struct VoicePage: View {
         let chosen = model.settings.voice ?? catalog?.defaultVoice
         VStack(alignment: .leading, spacing: Tokens.Space.xxl) {
             PageHeader(section: .voice)
-            if let models = model.gemini?.models, models.count > 1 {
+            SettingsGroup(title: "Engine") {
+                SettingsRow(title: "How orb thinks",
+                            detail: model.settings.engine == .live
+                                ? "One realtime model hears, thinks and speaks."
+                                : "Claude thinks and draws; Gemini hears and speaks. From your next call.") {
+                    Pills(options: [(VoiceEngine.live, "Live"), (.core, "Claude")],
+                          selection: $model.settings.engine, accent: accent)
+                }
+            }
+            if model.settings.engine == .live, let models = model.gemini?.models, models.count > 1 {
                 SettingsGroup(title: "Model") {
                     SettingsRow(title: "Voice model", detail: nil) {
                         Pills(options: models.map { ($0 as String?, Self.short($0)) }, selection: Binding(
@@ -246,11 +255,13 @@ struct VoicePage: View {
                         .font(Tokens.Font.caption).foregroundStyle(Tokens.Colour.ink3)
                 }
             }
-            SettingsGroup(title: "Behaviour") {
-                ToggleRow(title: "orb personas", detail: "Before each reply orb's rules choose the role it speaks in.",
-                          isOn: $model.settings.personas, accent: accent)
-                ToggleRow(title: "Google Search", detail: "orb may look up facts that change over time.",
-                          isOn: $model.settings.webSearch, accent: accent)
+            if model.settings.engine == .live {  // the live model's own tools; the voice core has none yet
+                SettingsGroup(title: "Behaviour") {
+                    ToggleRow(title: "orb personas", detail: "Before each reply orb's rules choose the role it speaks in.",
+                              isOn: $model.settings.personas, accent: accent)
+                    ToggleRow(title: "Google Search", detail: "orb may look up facts that change over time.",
+                              isOn: $model.settings.webSearch, accent: accent)
+                }
             }
         }
         .onDisappear { player.stop() }

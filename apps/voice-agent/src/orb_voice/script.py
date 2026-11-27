@@ -73,6 +73,8 @@ def compact_spec(body: str, layout: str) -> dict:
                 shape = styled[2] if styled[2] in SHAPES else shape
                 tone = styled[3] if styled[3] in TONES else tone
             nodes.append({"id": m[1], "label": label.strip(), "shape": shape, "tone": tone, "detail": detail.strip()})
+    if layout not in get_args(Layout) or layout == "auto":  # the app lays out only a named template
+        layout = "row" if len(nodes) <= 4 else "grid"
     return {"layout": layout, "nodes": nodes, "edges": edges, "beats": []}
 
 

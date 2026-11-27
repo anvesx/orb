@@ -224,6 +224,20 @@ struct FakeGrounder: Grounder {
     struct Contract: Decodable {
         var ops: [CanvasOp]
         var answers: [CanvasAnswer]
+        var voiceCore: [CanvasOp]
+
+        enum CodingKeys: String, CodingKey { case ops, answers, voiceCore = "voice_core" }
+    }
+
+    /// The voice core's ops, as the worker's script parser makes them (test_script.py checks the same fixture).
+    @Test func theVoiceCoresOpsDecode() throws {
+        let contract = try JSONDecoder().decode(Contract.self, from: Data(contentsOf: Self.url))
+        let ops = contract.voiceCore
+        #expect(ops.map(\.op) == [.mark, .explain, .play, .cut])
+        #expect(ops.allSatisfy { $0.reply == "speech_a" } && ops[0].atWord == 6)
+        let spec = try #require(ops[1].spec)
+        #expect(spec.nodes.map(\.id) == ["req", "cache"] && spec.nodes[1].tone == .accent && spec.beats.count == 2)
+        #expect(ops[1].beatWords == [10, 14] && spec.repaired(beats: 2) != nil)
     }
 
     static let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -240,8 +254,8 @@ struct FakeGrounder: Grounder {
         #expect(contract.answers[3] == .explaining(id: "c1", beats: 3) && contract.answers[4] == .revising(id: "c1"))
         #expect(contract.answers[5] == .erased(2) && contract.answers[6] == .undone("erase m2"))
         #expect(contract.answers[7].error?.contains("model key") == true)
-        let raw = try JSONSerialization.jsonObject(with: data) as! [String: [[String: Any]]]
-        for (op, json) in zip(contract.ops, raw["ops"]!) {
+        let raw = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        for (op, json) in zip(contract.ops, raw["ops"] as! [[String: Any]]) {
             let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(op)) as! [String: Any]
             #expect(NSDictionary(dictionary: back).isEqual(to: json))
         }

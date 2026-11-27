@@ -301,6 +301,36 @@ func waitFor(_ ok: () -> Bool) async {
         #expect(m.canvas.annotations.map(\.id) == ["c1"])
     }
 
+    /// The voice core (voice-core.md sections 4, 5): the brain wrote the spec, so no writer is called; the card and
+    /// each beat wait for orb's words; a reply that never plays draws nothing.
+    @Test func anInlineCardWaitsForItsWordsAndNoWriterIsCalled() async {
+        let m = await live()
+        let card = #"{"v":2,"op":"explain","opId":"c1","title":"Read path","layout":"row","reply":"speech_a","atWord":3,"beatWords":[3,8],"spec":{"layout":"row","nodes":[{"id":"req","label":"Request","shape":"box","tone":"plain","detail":""},{"id":"cache","label":"Cache","shape":"box","tone":"accent","detail":""}],"edges":[{"from":"req","to":"cache","label":""}],"beats":[{"reveals":["req"]},{"reveals":["cache","req>cache"]}]}}"#
+        let dropped = #"{"v":2,"op":"mark","opId":"m9","target":"Total","kind":"text","style":"box","note":"","reply":"speech_early","atWord":0}"#
+        #expect(await op(card) == #"{"beats":2,"id":"c1","started":true}"#)
+        _ = await op(dropped)
+        #expect(m.canvas.annotations.isEmpty)  // nothing shows before its reply plays
+        _ = await op(#"{"v":2,"op":"play","opId":"p1","reply":"speech_a"}"#)
+        transport.continuation?.yield(.agentState(.speaking))
+        transport.continuation?.yield(.orbWords(segment: "s1", chunk: "Here is how it goes. "))
+        await waitFor { m.canvas.focus?.card?.revealed == 1 }
+        #expect(m.canvas.annotations.map(\.id) == ["c1"] && api.sketches.isEmpty)
+        transport.continuation?.yield(.orbWords(segment: "s1", chunk: "The cache answers the request first."))
+        await waitFor { m.canvas.focus?.card?.revealed == 2 }
+        #expect(m.canvas.annotations.map(\.id) == ["c1"])  // the early reply's mark never drew
+    }
+
+    @Test func aCutReplyDrawsNothingMore() async {
+        let m = await live()
+        _ = await op(#"{"v":2,"op":"play","opId":"p1","reply":"speech_a"}"#)
+        _ = await op(#"{"v":2,"op":"mark","opId":"m1","target":"Total","kind":"text","style":"box","note":"","reply":"speech_a","atWord":6}"#)
+        _ = await op(#"{"v":2,"op":"cut","opId":"x1","reply":"speech_a"}"#)
+        transport.continuation?.yield(.orbWords(segment: "s1", chunk: "one two three four five six seven"))
+        transport.continuation?.yield(.agentState(.listening))
+        try? await Task.sleep(for: .seconds(WordGate.grace + 0.2))
+        #expect(m.canvas.annotations.isEmpty)
+    }
+
     @Test func aNodeOfTheCardOnScreenIsWhatAMarkFinds() async {
         let m = await live()
         _ = await op(Self.explain)

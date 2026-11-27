@@ -23,6 +23,11 @@ public final class AppModel {
     public private(set) var pacer = PacerState()
     /// The beats of the current card to reveal, in order, with the time each starts.
     public private(set) var reveals: [BeatReveal] = []
+    /// The voice core's drawings, each held until orb says its word.
+    public private(set) var gate = WordGateState()
+    /// The caption segment of the reply that plays; nil until its first words arrive.
+    @ObservationIgnored var gateSegment: String?
+    @ObservationIgnored var lastPlayedSegment: String?
     @ObservationIgnored var cardReadyAt: Date?
     /// Whether the agent service has a model to write diagrams (nil: not known yet), read at the call's start.
     public private(set) var canSketch: Bool?
@@ -150,10 +155,11 @@ public final class AppModel {
         case .connect(let token):
             tasks["call"] = Task { await connect(token) }
         case .disconnect:
-            (["call", "tail", "join", "idle", "pacer"] + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
+            (["call", "tail", "join", "idle", "pacer", "gate"] + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
             youSpeaking = false
             draw(.callEnded)
             pacer = PacerState()
+            gate = WordGateState()
             reveals = []
             sharing = false
             Task { [screen] in
@@ -286,11 +292,22 @@ public final class AppModel {
                                          "style": .name(op.style?.rawValue ?? op.layout ?? ""),
                                          "beats": .int(op.beats?.count ?? 0), "id": .name(op.id ?? "")])
         let answer = switch op.op {
-        case .mark: await mark(op, on: screen)
-        case .explain: await explain(op, on: screen)
+        case .mark:
+            if let reply = op.reply {
+                await mark(op, on: screen) { [weak self] a in
+                    self?.gated(.hold(reply: reply, [Held(at: op.atWord ?? 0, item: .add(a, opID: op.opId))]))
+                }
+            } else {
+                await mark(op, on: screen)
+            }
+        case .explain:
+            if let reply = op.reply, let spec = op.spec { await card(op, spec: spec, reply: reply, on: screen) }
+            else { await explain(op, on: screen) }
         case .revise: revise(op, on: screen)
         case .erase: erase(op)
         case .undo: undo()
+        case .play: played(op.reply ?? "")
+        case .cut: cut(op.reply ?? "")
         }
         if let error = answer.error {
             Telemetry.draw.event("draw.error", ["op": .name(op.op.rawValue), "opId": .name(op.opId), "error": .name(error)])
@@ -325,26 +342,81 @@ public final class AppModel {
         }
         guard let room = await screen.room() else { return .failed("orb can't see the screen yet.") }
         guard call.phase == .live else { return .failed("The call ended.") }
-        let marks = canvas.annotations.filter { $0.card == nil && $0.anchor.displayID == room.displayID }
-        let topic = marks.last.map { CGPoint(x: $0.anchor.bounds.midX, y: $0.anchor.bounds.midY) }
-        let (placed, ms) = Telemetry.draw.interval("card.place") {
-            CalmSpace.place(beats: cues.count, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
-        }
         let id = op.opId  // the worker's id, so its tool answers before the card exists (voice-latency.md LAT-2)
         let title = op.title.flatMap { $0.isEmpty ? nil : $0 } ?? about
         draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues)),
-                             anchor: .screen(displayID: room.displayID, rects: [placed.paper], frameID: room.frameID)),
+                             anchor: place(id, beats: cues.count, in: room)),
                   opID: op.opId, at: .now))
+        write(id, on: screen) { jpeg, context in
+            SketchRequest(image: jpeg, about: about, title: title, beats: cues, layout: op.layout ?? "auto", context: context)
+        }
+        return .explaining(id: id, beats: cues.count)
+    }
+
+    /// The paper of card `id`: the calmest place on the display, near the newest mark.
+    func place(_ id: String, beats: Int, in room: ScreenRoom) -> Anchor {
+        let marks = canvas.annotations.filter { $0.card == nil && $0.anchor.displayID == room.displayID }
+        let topic = marks.last.map { CGPoint(x: $0.anchor.bounds.midX, y: $0.anchor.bounds.midY) }
+        let (placed, ms) = Telemetry.draw.interval("card.place") {
+            CalmSpace.place(beats: beats, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
+        }
         let p = placed.paper.integral
         Telemetry.draw.event("draw.card.placed", [
             "id": .name(id), "display": .int(Int(room.displayID)), "rect": .name("\(Int(p.minX)),\(Int(p.minY)) \(Int(p.width))x\(Int(p.height))"),
             "busyness": .number(Double(placed.busyness)), "scale": .number(Double(placed.scale)),
             "fallback": .name("\(placed.fallback)"), "ms": .number(ms),
         ])
-        write(id, on: screen) { jpeg, context in
-            SketchRequest(image: jpeg, about: about, title: title, beats: cues, layout: op.layout ?? "auto", context: context)
+        return .screen(displayID: room.displayID, rects: [placed.paper], frameID: room.frameID)
+    }
+
+    /// A voice core card: the brain wrote its spec, so it is laid out now and held, with its beats, until orb says
+    /// their words (voice-core.md section 4). No writer is called.
+    func card(_ op: CanvasOp, spec: DiagramSpec, reply: String, on screen: ScreenService) async -> CanvasAnswer {
+        let count = max(1, spec.beats.count)
+        guard let fixed = spec.repaired(beats: count) else { return .failed("A card needs 2 to 12 nodes.") }
+        guard let room = await screen.room() else { return .failed("orb can't see the screen yet.") }
+        guard call.phase == .live else { return .failed("The call ended.") }
+        let card = Card(title: op.title ?? "", body: .diagram(fixed), beats: fixed.beats.map { Beat(cue: "", reveals: $0.reveals) })
+        let at = op.atWord ?? 0
+        let starts = op.beatWords ?? []
+        let annotation = Annotation(id: op.opId, kind: .card(card), anchor: place(op.opId, beats: count, in: room))
+        gated(.hold(reply: reply, [Held(at: at, item: .add(annotation, opID: op.opId))] + (0..<count).map { k in
+            Held(at: max(at, k < starts.count ? starts[k] : at), item: .reveal(card: op.opId, upTo: k + 1))
+        }))
+        Telemetry.draw.event("draw.card.inline", ["id": .name(op.opId), "nodes": .int(fixed.nodes.count),
+                                                  "edges": .int(fixed.edges.count), "beats": .int(count),
+                                                  "repaired": .name("\(fixed != spec)"), "at_word": .int(at)])
+        return .explaining(id: op.opId, beats: count)
+    }
+
+    func played(_ reply: String) -> CanvasAnswer {
+        // the captions may already hold this reply's first words, or still the last reply's
+        let fresh = captions.orbSegment != lastPlayedSegment && !captions.orbSegment.isEmpty
+        gateSegment = fresh ? captions.orbSegment : nil
+        lastPlayedSegment = gateSegment ?? captions.orbSegment
+        gated(.play(reply, words: fresh ? WordGate.words(captions.orb) : 0))
+        Telemetry.draw.event("draw.play", ["reply": .name(reply), "held": .int(gate.held[reply]?.count ?? 0)])
+        return CanvasAnswer()
+    }
+
+    func cut(_ reply: String) -> CanvasAnswer {
+        let dropped = gate.held[reply]?.count ?? 0
+        gated(.cut(reply))
+        Telemetry.draw.event("draw.cut", ["reply": .name(reply), "dropped": .int(dropped)])
+        return CanvasAnswer()
+    }
+
+    func gated(_ event: WordGateEvent) {
+        let (next, items) = WordGate.reduce(gate, event)
+        gate = next
+        for item in items {
+            switch item {
+            case .add(let a, let opID): draw(.add(a, opID: opID, at: .now))
+            case .reveal(let card, let upTo): draw(.reveal(card, upTo: upTo))
+            }
         }
-        return .explaining(id: id, beats: cues.count)
+        guard let deadline = gate.deadline else { return cancel("gate") }
+        after("gate", .seconds(max(0, deadline.timeIntervalSinceNow))) { $0.gated(.tick(.now)) }
     }
 
     func revise(_ op: CanvasOp, on screen: ScreenService) -> CanvasAnswer {
@@ -427,7 +499,8 @@ public final class AppModel {
         return await screen.ground(target)
     }
 
-    func mark(_ op: CanvasOp, on screen: ScreenService) async -> CanvasAnswer {
+    /// `show` takes the mark when it is held for orb's words (the voice core); without it the mark draws at once.
+    func mark(_ op: CanvasOp, on screen: ScreenService, show: ((Annotation) -> Void)? = nil) async -> CanvasAnswer {
         guard let what = op.target, !what.isEmpty, let kind = op.kind else {
             return .failed("A mark needs a target and its kind.")
         }
@@ -459,8 +532,8 @@ public final class AppModel {
         let rects = anchor.rects + (to?.rects ?? [])
         let luma = by == .card ? Contrast.luma(CardInk.Palette.standard.paper) : await screen.luma(around: rects)
         let note = op.note ?? ""
-        draw(.add(Annotation(id: op.opId, kind: .mark(style, to: to), anchor: anchor, note: note, luma: luma),
-                  opID: op.opId, at: .now))
+        let annotation = Annotation(id: op.opId, kind: .mark(style, to: to), anchor: anchor, note: note, luma: luma)
+        if let show { show(annotation) } else { draw(.add(annotation, opID: op.opId, at: .now)) }
         Telemetry.draw.event("draw.mark", [
             "id": .name(op.opId), "style": .name(style.rawValue), "by": .name(by.rawValue), "rects": .int(rects.count),
             "ms_ground": .number(grounded), "luma": .number(Double(luma ?? -1)),
@@ -508,6 +581,7 @@ public final class AppModel {
             send(.agentState(a))
             draw(a == .speaking ? .orbSpeaking : .orbStopped(at: .now))
             pace(a == .speaking ? .orbSpeaking(at: .now) : .orbStopped(at: .now))
+            if a != .speaking { gated(.stopped(.now)) }
         case .youSpeaking(let on):
             youSpeaking = on
             if !on, call.agent != .speaking {
@@ -528,6 +602,11 @@ public final class AppModel {
             if segment != captions.orbSegment { trace.debug("orb starts a reply") }
             captions.orbWords(segment: segment, chunk: chunk)
             pace(.orbWords(captions.orb, at: .now))
+            if gate.playing != nil, gateSegment == nil || gateSegment == segment {
+                gateSegment = segment
+                lastPlayedSegment = segment
+                gated(.words(WordGate.words(captions.orb)))
+            }
         case .bench(let e):
             bench(e)
         case .reconnecting: send(.reconnecting)

@@ -3,7 +3,8 @@ import Foundation
 /// The canvas wire format (screen-canvas.md section 6, `contracts/canvas-ops.json`): the worker's ops and the app's
 /// answers on the RPC method `orb.canvas`.
 public struct CanvasOp: Codable, Equatable, Sendable {
-    public enum Name: String, Codable, Sendable { case mark, explain, revise, erase, undo }
+    /// `play` and `cut` come only from the voice core (voice-core.md section 5): which reply the person hears.
+    public enum Name: String, Codable, Sendable { case mark, explain, revise, erase, undo, play, cut }
 
     public var v: Int
     public var op: Name
@@ -20,6 +21,12 @@ public struct CanvasOp: Codable, Equatable, Sendable {
     public var layout: String?
     public var id: String?
     public var change: String?
+    /// The voice core: the reply the op belongs to, the words of it spoken before the op, a card's inline spec and the
+    /// word at which each of its beats starts. A Gemini Live op has none of them.
+    public var reply: String?
+    public var atWord: Int?
+    public var spec: DiagramSpec?
+    public var beatWords: [Int]?
 
     public static let method = "orb.canvas"
     public static let version = 2

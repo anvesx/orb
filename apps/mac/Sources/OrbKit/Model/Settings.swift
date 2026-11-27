@@ -1,8 +1,18 @@
 import Foundation
 
+/// How a call hears, thinks and speaks: one realtime model, or the voice core's ears, brain and mouth
+/// (voice-core.md).
+public enum VoiceEngine: String, Codable, Sendable, CaseIterable {
+    case live, core
+
+    /// The session config's `voice_mode`.
+    public var mode: String { self == .live ? "gemini-live" : "cascade" }
+}
+
 /// What the person chose in Settings. Saved in UserDefaults as one JSON value.
 public struct Settings: Codable, Equatable, Sendable {
     public var serviceURL = "http://127.0.0.1:8100"
+    public var engine = VoiceEngine.live
     /// The voice model and the voice, by the ids the agent service lists (any provider).
     public var voiceModel: String?
     public var voice: String?
@@ -22,6 +32,7 @@ public struct Settings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = Settings()
         serviceURL = try c.decodeIfPresent(String.self, forKey: .serviceURL) ?? d.serviceURL
+        engine = (try? c.decodeIfPresent(VoiceEngine.self, forKey: .engine)) ?? d.engine
         let old = try decoder.container(keyedBy: OldKeys.self)  // saved before the names were provider-neutral
         voiceModel = try c.decodeIfPresent(String.self, forKey: .voiceModel)
             ?? old.decodeIfPresent(String.self, forKey: .geminiModel)
@@ -51,7 +62,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var serviceBase: URL { URL(string: serviceURL) ?? URL(string: Settings().serviceURL)! }
 
     public var config: SessionConfig {
-        SessionConfig(geminiModel: voiceModel, geminiVoice: voice, geminiPersonas: personas, geminiSearch: webSearch,
-                      geminiScreen: screen)
+        // the voice core has its own brain: the realtime model, personas and search are the live engine's
+        engine == .live
+            ? SessionConfig(geminiModel: voiceModel, geminiVoice: voice, geminiPersonas: personas,
+                            geminiSearch: webSearch, geminiScreen: screen)
+            : SessionConfig(voiceMode: engine.mode, geminiVoice: voice, geminiScreen: screen)
     }
 }
