@@ -1,6 +1,6 @@
 # The voice core: ears, brain and mouth, with drawing in the brain's own words
 
-Status: in progress (2026-11-27). Tickets VC-0 to VC-7.
+Status: in progress (2026-11-27). Tickets VC-0 to VC-7. Revised after the VC-1 bench and a design review.
 
 ## 1. Why a new core
 
@@ -24,149 +24,181 @@ best at one thing:
 
 Gemini Live stays as a mode. Nothing that works today is removed.
 
+
 ## 2. The picture
 
 ```
  MAC APP (Swift)                          VOICE WORKER (Python, LiveKit Agents)
- mic ─ AEC ─▶ audio track ═════════════▶ Ears (streaming STT: interim + final words)
-                                             │
-                                          turn end: Silero VAD + LiveKit turn detector (local, CPU)
-                                             │      preemptive: the brain starts on the stable words
- screen ─▶ read-ahead (OCR) ─RPC─────────▶ Brain (one stream, see section 4)
-                                             │   "Mango is a stone fruit. <mark …/> Apple is a pome. …"
-                                             ▼
-                                          Script parser (pure)
-                                         ┌───┴──────────────────────┐
-                                         ▼                          ▼
-                                      Mouth (TTS per line)       canvas ops, each with the exact words
-                                         │                       it belongs to (cue) ──RPC──▶ app:
- speaker ◀══════ audio + lk.transcription ┘                       grounds marks, lays out cards now,
- Pacer: reveals a mark or beat when its cue is heard ◀═══════════ reveals them when orb says the cue
+ mic ─ AEC ─▶ audio track ═════════════▶ Silero VAD ── speech start / end ──┐
+                                             │                               ▼
+                                             └─ audio ─────────────▶ Ears (streaming STT; we send activity start/end)
+                                                                             │ final words ~0.5 s after the end
+ you stop ─▶ read-ahead (OCR) ─▶ screen text pushed to the worker ──┐        ▼
+                                                                    └──▶ Brain (Claude session, one stream)
+                                                                             │ "Sure. <mark id=m1 …/>Look at this line. …"
+                                                                             ▼
+                                                                          Script parser (pure)
+                                                                         ┌───┴───────────────────────┐
+                                                                         ▼                           ▼
+                                                                    Mouth (TTS per line)      canvas ops with reply id
+                                                                         │                    and at_word ──RPC──▶ app:
+ speaker ◀════════ audio + aligned lk.transcription ════════════════════┘                    grounds and lays out now,
+ Pacer: reveals each item when the caption's word count reaches its at_word ◀════════════════ holds it until then
 ```
 
-Every step reports to `TurnClock`: one `turn timing` line per reply, as today, with `ears_final_ms`, `brain_first_ms`,
-`mouth_first_ms` added (section 7).
+Every step reports to `TurnClock`: one `turn timing` line per reply, as today, plus the marks of section 7.
 
-## 3. Parts and choices
+## 3. Parts and choices (measured in VC-1)
 
-Each part is a seam with a provider-neutral name. Only adapter files name a vendor.
+Each part is a seam with a provider-neutral name. Only adapter files name a vendor. Numbers are from
+`apps/voice-agent/scripts/voice_core_bench.py` on 2026-11-27 (cloud calls from this Mac, one run each).
 
-| Part | Seam (LiveKit type) | Now | Fallback | Why |
-|---|---|---|---|---|
-| Ears | `stt.STT`, streaming | Gemini Live transcription (`gemini-3.5-transcribe-live`, LiveKit's `google.beta.gemini_stt`) | the orb speech service (local, off by default) | streams interim words; Hindi and code-switching; custom vocabulary up to 1000 terms; the client ends the audio, so there is no server silence timer |
-| Turn end | LiveKit turn handling | Silero VAD + `TurnDetector("v1-mini")`, local, already used by the orb pipeline | VAD silence only | already in the worker; small; `min_delay` / `max_delay` bound the wait |
-| Brain | `llm.LLM` | Claude through the person's own Claude login (Agent SDK, one session kept open for the whole call) | Gemini Flash text (the key we have) | the strongest text model; one stream for speech and drawing |
-| Mouth | `tts.TTS`, one call per line | Gemini TTS (`google.beta.gemini_tts`, streams PCM per line) | the orb speech service (Kokoro, local) | the 30 voices of the voice picker, unchanged; a TTS model only reads what it is given |
+| Part | Now | Measured | Why |
+|---|---|---|---|
+| Ears | Gemini live transcription, `gemini-3.5-transcribe-live`, **our adapter** with automatic activity detection off: the worker sends `activity_start` and `activity_end` from Silero VAD | final words **440 to 620 ms** after `activity_end` (5 clips). With Gemini's own silence detection: **1450 to 1670 ms** | the stock LiveKit plugin ignores LiveKit's flush and leaves Gemini's silence detection on, so it costs 1 s more |
+| Turn end | Silero VAD + LiveKit `TurnDetector("v1-mini")`, local, as the orb pipeline | measured in the live call (VC-7) | already in the worker |
+| Brain | Claude Haiku 5.5 through the person's Claude login: one Agent SDK session per call, thinking off | first token **p50 760 ms, p90 1.2 s** (12 turns); Sonnet p50 1.0 s; session opens in 160 to 400 ms | the strongest model we can use; Haiku for speed |
+| Mouth | Gemini TTS `gemini-3.8-flash-tts`, one request per line (LiveKit's `StreamAdapter`, aligned transcript) | first audio **p50 780 ms** (flash-lite 850 ms, the plugin's default 1075 ms) | the 30 voices of the voice picker; reads exactly the text it gets |
 
-Not chosen, and why (research notes are outside the repo):
+**The Agent SDK must be cut off from the person's own Claude Code setup.** The first brain run carried 76k to 95k
+tokens of hidden context per turn (the person's MCP servers and plugins), and its first token took 1.3 to 4.9 s. The
+session is opened with `tools=[]`, `setting_sources=[]`, `strict_mcp_config=True`, `mcp_servers={}`, `plugins=[]`,
+`skills=[]`, a scratch `cwd`, `include_partial_messages=True` and thinking off. A test checks the options.
+
+**Script of the words.** With `hi-IN` or no language, English words in Hinglish come back in Devanagari ("बैश में
+नेस्टेड"); with `en-IN` they sometimes come back in Latin script but whole phrases can be lost. The brain reads both
+scripts, so v1 uses no language code and keeps the words faithful; the caption's script is a later, separate fix.
+
+Not chosen:
 - **Apple speech**: no Hindi.
 - **Wispr Flow's model**: closed, no API.
-- **OpenAI transcription**: needs a key we don't have and has no published Hindi accuracy.
-- **Gemini Live as the mouth**: it cannot be told to read text exactly; it adds and drops words.
-- **A new end-of-turn model** (for example Smart Turn): LiveKit's detector is already in the worker. VC-1 measures it on
-  Hinglish first; a second model comes only if the numbers ask for it.
-- **The Agent SDK per turn**: a new CLI process per question costs 1 to 2 s. One session per call pays it once, when the
-  call starts.
+- **OpenAI transcription**: needs a key, and has no published Hindi accuracy.
+- **Gemini Live as the mouth**: it can't be held to reading text exactly.
+- **A second end-of-turn model**: the worker already has one.
+- **Fallback brain, ears and mouth in v1**: no failure rate has been measured yet. A failed turn says "I lost that, say
+  it again"; fallbacks come when the logs ask for them.
 
 ## 4. The script: one stream for speech and drawing
 
-The brain writes plain sentences. Drawing is a tag between them, placed **right before the words it belongs to**:
+The brain writes plain sentences. A drawing is a tag **at the start of the sentence it belongs to**:
 
 ```
-Mango and apple are different kinds of fruit.
-<explain title="Mango vs apple" layout="row">{"nodes": [...], "edges": [...]}</explain>
-<beat/>A mango is a stone fruit, with one big seed.
-<beat/>An apple is a pome: the seeds sit in a core.
-<mark kind="text" style="underline" target="seven grams of fibre"/>And look here: seven grams of fibre.
+Mango and apple are quite different.
+<explain id="c1" title="Mango vs apple" layout="row">
+mango: Mango | stone fruit
+apple: Apple | pome
+mango -> apple: both sweet
+</explain>
+<beat show="mango"/>A mango is a stone fruit, with one big seed.
+<beat show="apple, mango>apple"/>An apple is a pome: the seeds sit in a core.
+<mark id="m1" kind="text" style="underline" target="seven grams of fibre"/>And look here, seven grams of fibre.
 ```
 
-| Tag | Becomes | Cue (what the app waits for) |
-|---|---|---|
-| `<mark kind style target [note] [to to_kind]/>` | canvas op `mark` (same fields as the tool) | the first words spoken after the tag |
-| `<explain title layout>spec</explain>` | canvas op `explain` **with the diagram spec inside**: the app lays it out at once, with no `/v1/sketch` call | — |
-| `<beat/>` | beat k of the last card | the first words spoken after it |
-| `<erase id/>`, `<undo/>` | the canvas ops of the same names | — |
+| Tag | Becomes |
+|---|---|
+| `<mark id kind style target [note] [to to_kind]/>` | canvas op `mark`, fields as the Gemini tool |
+| `<explain id title layout>lines</explain>` | canvas op `explain` with an inline spec, so the app lays it out at once and calls no writer |
+| `<beat show="ids"/>` | reveal those nodes and edges of the last card |
+| `<revise id>change</revise>`, `<erase id/>`, `<undo/>` | the canvas ops of the same names |
 
-Rules:
-- **The tag never reaches the voice or the captions.** The parser takes tags out of the text stream as it streams.
-  Text inside a tag is never spoken.
-- **A broken tag is dropped, never spoken.** Bad attributes, an unknown name, a spec that fails validation, or a tag that
-  is still open when the reply ends: the op is skipped, the log says why, and the speech goes on. A drawing failure can
-  never silence orb.
-- **Cues are exact.** The cue is the next three words of the brain's own text, and a TTS model speaks exactly that
-  text, so the app's Pacer hears the cue word for word. This replaces the beats that Gemini had to "work in" by
-  paraphrase.
-- **Ops go out as soon as they are parsed**, in order (`ScreenTools.draw`'s queue). The app grounds a mark and lays out
-  a card while the words before it are still playing, then reveals each one on its cue. Drawing waits for speech;
-  speech never waits for drawing.
-- **The first spoken line comes before any spec.** The prompt asks for one short sentence before an `<explain>`, so the
-  mouth starts while the spec is still being written.
+**The compact spec.** One line per node, `id: Label | detail`, and one per edge, `from -> to: label`. Shapes and tones
+take their defaults; an optional `[shape, tone]` after the label sets them. About 50 tokens for five nodes, against
+300 to 600 for the JSON `DiagramSpec`, so speech pauses for well under a second. The parser turns it into the
+`DiagramSpec` of decision 0023; the app validates and clamps it with the same limits as a `/v1/sketch` answer.
 
-The spec is the `DiagramSpec` of decision 0023 (`contracts/scene.schema.json`) without `beats`: the k-th `<beat/>`
-reveals the parts listed in the spec's k-th beat, and the parser fills `beats[k].cue`. The parser only checks that the
-spec is a JSON object with nodes; the app validates and clamps it with the same limits as a `/v1/sketch` answer
-(drawing-engine.md section 9.2), so the rules live in one place.
+**Rules of the parser**
+- **Only the six tag names are tags.** Any other `<…>` is speech, so "Vec<String>" is still said.
+- **A tag never reaches the voice or the captions.** It is removed from the stream as the stream arrives, across any
+  chunk boundary.
+- **A broken tag is dropped and logged; speech goes on.** This covers bad attributes, an explain with no nodes, and a
+  tag still open at the end of the reply. `<explain>` closes at `</explain>` or at 2 KB.
+- **The brain chooses the ids** (`m1`, `c1`), so it can later erase or revise what it drew.
+- **Each op carries `reply` and `at_word`.** `reply` is the reply's id, and `at_word` is the number of spoken words in
+  the reply before the tag.
+- **Ops go to the app as soon as they are parsed**, in order. The app grounds a mark and lays out a card early, but
+  shows nothing until its reply is playing and the caption has reached `at_word`.
 
 ## 5. A turn, step by step
 
-1. The person speaks. Ears stream interim words to LiveKit. When the person stops, the app reads the screen ahead
-   (`prepare`, LAT-5); the worker asks for that read with `read_screen` as the turn ends.
-2. The turn detector decides the turn has ended. With preemptive generation on, LiveKit has already started the brain
-   on the words so far; if the final words differ, it throws that reply away and starts again (LiveKit's own logic).
-3. The brain's message for this turn: the person's final words, the screen's text (front app, window, selection, the
-   text around the pointer, budgeted to 6 KB), and, when the person refers to something seen, the latest screen frame.
-   The history lives in the brain's session; only the new message is sent.
-4. The brain streams. The script parser yields speech text to LiveKit's TTS path and sends canvas ops to the app.
-5. LiveKit's sentence tokenizer cuts the speech into lines (the first one short, `FirstClauseTokenizer`), and the mouth
-   speaks each line. LiveKit publishes the transcription in step with the audio.
-6. The app's Pacer hears each cue and reveals that mark or beat.
-7. If the person interrupts, LiveKit stops the audio. The next brain message starts with what orb actually said before
-   it was cut off, so the brain knows what was heard.
+1. **The person speaks.** Silero VAD sees speech start and the ears get `activity_start`. When VAD sees the end, the
+   ears get `activity_end` and the final words arrive about 0.5 s later. At the same moment the app reads the screen
+   ahead (LAT-5) and pushes the result to the worker. The worker never waits more than 150 ms for it, and never calls
+   `read_screen` during a reply.
+2. **The turn ends** when LiveKit's turn detector agrees. With preemptive generation on, the brain has already started
+   on the final words. If the turn goes on and the words change, LiveKit drops that reply. The brain is then told, at
+   the head of the next message, "Ignore your last answer: I wasn't done. I said: …". This is one line and keeps the
+   session; forking a session would cost a new process.
+3. **The brain's message** holds the final words, the screen text (front app, window, selection and the text around
+   the pointer, up to 6 KB), what was cut off or failed last time (step 7), and a screen frame only when the person
+   asked about something on screen that is not text. The session keeps the history, so only the new message is sent.
+4. **The brain streams.** The parser yields speech text and sends ops.
+5. **The mouth speaks.** LiveKit's sentence tokenizer cuts the speech into lines (the first one short), and the mouth
+   speaks each line. `use_tts_aligned_transcript` puts each line's text on `lk.transcription` when its audio starts.
+6. **The app reveals** each held item when the caption's word count reaches its `at_word`.
+7. **On an interruption** LiveKit stops the audio. The worker sends `reply_cut {reply, at_word}`, and the app drops
+   every item of that reply that has not been shown yet. The brain session is interrupted and read through to its end
+   before the next message goes out, so two replies never mix. The next message starts with what was actually said,
+   which drawings were shown, and any marks that could not be found.
 
 ## 6. Context
 
-- **The fixed part is cached.** The system prompt (voice rules, script rules, the person's settings) stays the same for
-  the whole call, so every turn after the first reads it from the prompt cache.
-- **The screen goes in the message, not through a tool.** There is no `read_screen` round trip in the reply.
-- **Screens don't pile up.** Only the newest message carries screen text or a frame; older screens are not resent.
-- **Shortening.** When the session's input passes a token budget (measured from the brain's usage, not counted in
-  turns), the oldest turns are summarised into one note. Never mid-turn, and only at a turn boundary, so the cache
-  stays valid between shortenings.
-- **Not used:** models that rewrite their own history every turn (NVIDIA's "Letting Models Manage Their Own Context",
-  arXiv 2611.34147). Voice turns are short, and editing history each turn would break the prompt cache. It may suit a
-  long-running background agent later.
+- **The worker keeps the record of the call**: LiveKit's chat context plus the drawings that were shown. The brain
+  session is a fast cache of that record. When the session must be rebuilt (shortening, or a broken session), a new
+  session starts from a summary of the record and the last few turns.
+- **The fixed part is cached.** The system prompt (voice rules, script rules, the person's settings) is the same for
+  the whole call; measured cache reads grew 1.9k → 3.1k tokens over six turns with almost nothing written.
+- **The screen goes in the message, not through a tool**, and only the newest message carries one.
+- **Shortening**: when the session's input passes a token budget (from the brain's usage), the session is rebuilt from
+  the record at the next turn boundary. The new session is opened in the background while the old one keeps answering,
+  so nobody waits for it.
+- **Not used**: models that rewrite their own history every turn (NVIDIA's "Letting Models Manage Their Own Context",
+  arXiv 2611.34147). Voice turns are short, and editing history each turn breaks the prompt cache.
 
 ## 7. Measuring
 
-`TurnClock` gains three marks, all relative to the person's stop:
-- `ears_final_ms`: when the final words arrived.
-- `brain_first_ms`: the brain's first text token.
-- `mouth_first_ms`: the mouth's first audio frame.
+`TurnClock` gains these marks, all relative to the end of the person's speech (VAD):
 
-The clock also logs `ops` (how many canvas ops the reply made), `ops_dropped` (broken tags) and `cached_tokens` for the
-brain. The existing `lk_e2e_ms` stays the one number to compare against Gemini Live.
-
-**Budget for a plain turn** (estimates from vendor docs and third-party tests, measured in VC-1):
-
-| Step | Budget |
+| Mark | Meaning |
 |---|---|
-| turn end after the person stops | 200 to 400 ms |
-| final words | 100 to 200 ms after the turn end, often before it |
-| brain's first line | 400 to 700 ms, partly hidden by preemptive generation |
-| mouth's first audio | 300 to 500 ms |
-| **total** | **about 0.9 to 1.3 s**, against 1.6 s for Gemini Live today |
+| `ears_final_ms` | the final words arrived |
+| `screen_ms` | the screen text arrived |
+| `brain_first_ms` | the brain's first text token |
+| `mouth_first_ms` | the mouth's first audio frame |
 
-Screen and drawing turns gain the most: no `read_screen` call, no diagram writer, and the drawing comes with the words.
+It also logs `ops`, `ops_dropped`, `cached_tokens` and `preempt` (whether the preemptive reply was kept). `lk_e2e_ms`
+stays the one number to compare with Gemini Live.
+
+**Budget from the measurements**, a plain turn, from the end of speech:
+
+| Step | Time |
+|---|---|
+| VAD end of speech (`vad_min_silence`) | 0.35 to 0.55 s |
+| final words, after `activity_end` | 0.45 to 0.6 s |
+| brain's first line | 0.75 to 1.2 s |
+| mouth's first audio | 0.75 to 0.85 s |
+| **total** | **about 2.3 to 3.2 s in sequence; about 1.8 to 2.4 s** once preemptive generation hides the turn detector's wait |
+
+So the cascade does **not** beat Gemini Live's 1.6 s on plain talk. The plain-turn floor is set by three cloud calls,
+each about 0.5 to 0.8 s. What it wins:
+- screen turns go from 3.8 s to about 2 s (no `read_screen`);
+- drawing turns go from 4.5 to 7.9 s to about 2 s, with the drawing in step with the words;
+- the answers come from Claude.
+
+Levers to try in VC-7, in order:
+- **The brain starts on the last interim words** at the end of speech, not the final: about −0.5 s if the final
+  matches.
+- **Hold-to-talk**: release is the end of the turn, with no VAD silence: −0.35 to −0.55 s.
+- **The mouth's first request is opened while the brain writes its first words.**
 
 ## 8. Failure
 
 | Failure | What happens |
 |---|---|
-| Ears socket drops | LiveKit's retry reconnects (the plugin handles the 10-minute session cap); the turn in flight may be lost and the person is told "I missed that" |
-| Brain slow (no first token in 4 s) or fails | the fallback brain answers this turn; three failures in a call switch the call to the fallback |
-| Mouth fails a line | the line is retried once, then the fallback mouth speaks the rest of the reply |
+| Ears socket drops | reconnect (the 10-minute session cap is routine); the turn in flight may be lost and orb says "I missed that" |
+| Brain: no first token in 5 s, or an error | orb says "I lost that, say it again"; the session is rebuilt from the record in the background |
+| Mouth fails a line | retried once, then skipped; the caption still shows it |
 | A tag is broken | dropped and logged (section 4) |
-| The screen changed after the read (scroll, app switch) | the app does not draw stale marks (its grounding already re-checks the target); the brain is told in the next message |
+| A mark can't be found | the app answers it as today; the next brain message says so, and nothing is said mid-reply |
 
 ## 9. Code
 
@@ -174,28 +206,30 @@ Python, `apps/voice-agent/src/orb_voice/`:
 
 | File | Holds |
 |---|---|
-| `script.py` | the streaming script parser: text in, speech text and canvas ops out (pure, no LiveKit) |
-| `cascade.py` | builds the call: the `AgentSession` with ears, turn end, brain and mouth; an `Agent` whose `llm_node` runs the parser |
-| `brain.py` | `BrainLLM`: LiveKit's `llm.LLM` over a `Brain` protocol (open a session, send one message, stream text and usage, close) |
-| `providers/claude_brain.py` | the Claude Agent SDK session (adapter) |
-| `providers/gemini_brain.py` | the Gemini text fallback (adapter) |
-| `providers/speech.py` | builds ears and mouth from LiveKit's Google plugins (adapter) |
+| `script.py` | the streaming parser and the compact spec: text in, speech text and ops out (pure, no LiveKit) |
+| `brain.py` | `BrainLLM`, LiveKit's `llm.LLM` over a `Brain` protocol (open, send one message and stream text and usage, interrupt, close), plus the record and the next-message notes |
+| `providers/claude_brain.py` | the Agent SDK session (adapter) |
+| `providers/gemini_speech.py` | ears with activity from VAD, and the mouth (adapters over LiveKit's Google plugins) |
+| `cascade.py` | builds the call: the `AgentSession` and an `Agent` whose `llm_node` runs the parser |
 
-The voice mode `cascade` is added next to `gemini-live` in the session config. The app's model picker lists it; nothing
-else in the app changes until VC-5.
+The voice mode `cascade` joins `gemini-live` in the session config.
 
-Swift, `apps/mac/Sources/OrbKit/`: the `explain` op accepts an inline `spec`; marks and beats carry a `cue`; the Pacer
-reveals marks on their cue; a card whose spec is inline skips the sketch call.
+Swift, `apps/mac/Sources/OrbKit/`:
+- ops carry `reply` and `at_word`;
+- `explain` takes an inline spec;
+- a new `Reveals` reducer holds the items per reply and reveals them by word count, and drops them on `reply_cut`;
+- the cue-matching Pacer stays for Gemini Live;
+- the late-card fix: a card that is ready after orb stopped shows all its beats.
 
 ## 10. Tickets
 
 | # | Ticket | Done when |
 |---|---|---|
 | VC-0 | This doc and decision 0024 | committed |
-| VC-1 | Bench, cloud only (`apps/voice-agent/scripts/voice_core_bench.py`): ears on the Hinglish clips (script of English words, final latency), brain first-token time (Claude session vs Gemini Flash, with and without a screen frame), mouth first-audio time on our key | numbers in section 7; choices confirmed or changed |
-| VC-2 | `script.py`, TDD: tags split from speech across any chunk boundary; cues; broken tags dropped; spec validated | pytest |
-| VC-3 | `brain.py` + adapters, TDD with a fake brain: one session per call, only the new message sent, the interrupted-reply note, usage to the clock, fallback on timeout | pytest |
-| VC-4 | `cascade.py`: the session, ears, turn end, mouth, the script in `llm_node`, the screen read at turn end, `TurnClock` marks | pytest with fakes |
-| VC-5 | App: inline spec, cues on marks and beats, the Pacer for marks, and the late-card fix (a card ready after orb stopped reveals all beats) | swift test |
-| VC-6 | Context: cached system prompt, token-budget shortening | pytest |
-| VC-7 | Fallbacks wired, docs (LLDs, README), the person's live call | the person's test, `turn timing` lines compared with Gemini Live |
+| VC-1 | Bench (`voice_core_bench.py`): ears, brain, mouth on real services | numbers in section 3 ✓ |
+| VC-2 | `script.py`, TDD: tags across chunk boundaries, only known tags, compact spec, `at_word`, broken tags dropped | pytest |
+| VC-3 | `brain.py` + Claude adapter, TDD with a fake session: options isolated, one message per turn, the notes (cut off, ignored, failed marks), interrupt-and-drain, usage to the clock | pytest |
+| VC-4 | ears adapter (activity from VAD) and mouth, TDD with fakes; bench rerun through the adapter | pytest; `ears_final_ms` ≤ 650 ms on the clips |
+| VC-5 | `cascade.py`: session, turn end, preemptive generation, aligned transcript, ops with `reply`/`at_word`, screen push, `reply_cut`, `TurnClock` marks | pytest with fakes |
+| VC-6 | App: ops with `reply`/`at_word`, inline spec, the `Reveals` reducer, the late-card fix, the screen push | swift test |
+| VC-7 | Shortening from the record, docs (LLDs, README), the person's live call and the latency levers | the person's test; `turn timing` against Gemini Live |
