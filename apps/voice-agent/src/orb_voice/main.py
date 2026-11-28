@@ -524,9 +524,9 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
         cascade.turn_signal(session, detector, data.payload)
         return "{}"
 
-    ctx.room.local_participant.register_rpc_method(cascade.TURN, turn)
     agent = cascade.ScriptAgent(instructions, to_app, clock.drew)
     await session.start(room=ctx.room, agent=agent)
+    ctx.room.local_participant.register_rpc_method(cascade.TURN, turn)  # the room exists once the session started
     bench.send("session", session=sid, stt="gemini (transcribe)", llm=f"claude ({s.brain_model})", tts="gemini",
                voice=voice, vad="silero", turn="livekit v1-mini", screen=bool(screen))
 
