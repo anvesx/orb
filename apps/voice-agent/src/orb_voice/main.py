@@ -31,7 +31,7 @@ from orb_core import gemini, telemetry
 from orb_core.rooms import session_for
 from orb_voice import cascade, gemini_live
 from orb_voice.brain import BrainLLM
-from orb_voice.providers.claude_brain import ClaudeBrain
+from orb_voice.providers import brain_for
 from orb_voice.providers.gemini_speech import Ears, mouth
 from orb_voice.config import Settings, check_livekit, load_repo_env
 from orb_voice.gemini_turns import GeminiTurns
@@ -397,15 +397,16 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
                        drains: list, vad) -> None:
     """A voice core call (docs/design/voice-core.md): Gemini hears, Claude writes what orb says and draws, Gemini
     speaks. No local model loads but Silero and the turn detector."""
-    log.warning("voice core: the audio goes to Google, the words to Claude", extra={"session": sid,
-                                                                                    "brain": s.brain_model})
+    brain_name = cfg.get("brain") or s.brain_model
+    log.warning("voice core: the audio goes to Google; the brain is " + brain_name,
+                extra={"session": sid, "brain": brain_name})
     try:
         instructions = await gemini_live.fetch_instructions(http, s.agent_url, sid)
     except (httpx.HTTPError, KeyError, ValueError) as e:
         log.warning("voice core: no session instructions, the voice rules only", extra={"session": sid, "error": str(e)})
         instructions = gemini.VOICE_RULES.strip()
     shared = bool(cfg.get("gemini_screen"))
-    brain = ClaudeBrain(instructions + "\n" + cascade.rules(shared), model=s.brain_model)
+    brain = brain_for(brain_name, instructions + "\n" + cascade.rules(shared))
     opening = asyncio.create_task(brain.open())
     clock = TurnClock(sid, bench, s.vad_min_silence)
     screen = ScreenTools(ctx.room, sid, bench, s.log_text, clock) if shared else None
@@ -431,7 +432,7 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
 
     tracker = TurnTracker()
     thinker = BrainLLM(brain, tracker=tracker, screen=screen_now if screen else None,
-                       view=view.changed if view else None, model=s.brain_model)
+                       view=view.changed if view else None, model=brain_name)
     voice = cfg.get("gemini_voice") if cfg.get("gemini_voice") in gemini.VOICES else gemini.DEFAULT_VOICE
     vocabulary = [t.strip() for t in s.stt_vocabulary.split(",") if t.strip()]
     detector = inference.TurnDetector(version="v1-mini")
@@ -518,7 +519,7 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
         await asyncio.wait_for(opening, 20)
     except Exception as e:  # no Claude login on this Mac, or the CLI is missing
         log.error("voice core: the brain did not start", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
-        bench.send("error", error="orb's brain (Claude) did not start: is the Claude app or CLI signed in?")
+        bench.send("error", error=f"orb's brain ({brain_name}) did not start: {type(e).__name__}")
         return
     async def turn(data: rtc.RpcInvocationData) -> str:
         cascade.turn_signal(session, detector, data.payload)
@@ -527,7 +528,7 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
     agent = cascade.ScriptAgent(instructions, to_app, clock.drew)
     await session.start(room=ctx.room, agent=agent)
     ctx.room.local_participant.register_rpc_method(cascade.TURN, turn)  # the room exists once the session started
-    bench.send("session", session=sid, stt="gemini (transcribe)", llm=f"claude ({s.brain_model})", tts="gemini",
+    bench.send("session", session=sid, stt="gemini (transcribe)", llm=brain_name, tts="gemini",
                voice=voice, vad="silero", turn="livekit v1-mini", screen=bool(screen))
 
 

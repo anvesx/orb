@@ -74,7 +74,7 @@ class Settings:
     first_max: int = 60             # with no comma before this many characters, it ends at a word boundary; 0 is off
     log_text: bool = False
     debug_audio_dir: str = ""
-    brain_model: str = "haiku"      # the voice core's brain (docs/design/voice-core.md): haiku for speed
+    brain_model: str = "gemini-3.5-flash-lite"  # the voice core's brain when the session names none (voice-core.md)
 
     @classmethod
     def from_env(cls) -> "Settings":

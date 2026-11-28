@@ -31,9 +31,11 @@ public struct SessionConfig: Codable, Equatable, Sendable {
     public var geminiPersonas: Bool?
     public var geminiSearch: Bool?
     public var geminiScreen: Bool?
+    public var brain: String?
 
     public init(voiceMode: String = "gemini-live", geminiModel: String? = nil, geminiVoice: String? = nil,
-                geminiPersonas: Bool? = nil, geminiSearch: Bool? = nil, geminiScreen: Bool? = nil) {
+                geminiPersonas: Bool? = nil, geminiSearch: Bool? = nil, geminiScreen: Bool? = nil, brain: String? = nil) {
+        self.brain = brain
         self.voiceMode = voiceMode
         self.geminiModel = geminiModel
         self.geminiVoice = geminiVoice
@@ -44,7 +46,7 @@ public struct SessionConfig: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case voiceMode = "voice_mode", geminiModel = "gemini_model", geminiVoice = "gemini_voice"
-        case geminiPersonas = "gemini_personas", geminiSearch = "gemini_search", geminiScreen = "gemini_screen"
+        case geminiPersonas = "gemini_personas", geminiSearch = "gemini_search", geminiScreen = "gemini_screen", brain
     }
 }
 

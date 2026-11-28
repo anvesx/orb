@@ -65,6 +65,7 @@ class SessionConfig(BaseModel):
     gemini_personas: bool | None = None  # docs/design/gemini-personas.md
     gemini_search: bool | None = None
     gemini_screen: bool | None = None  # docs/design/mac-screen.md: the app shares the screen
+    brain: str | None = Field(default=None, max_length=48)  # docs/design/voice-core.md: the voice core's brain
 
 
 class SourceIn(BaseModel):

@@ -389,15 +389,17 @@ def test_a_gemini_session_never_warms_the_llm_and_an_orb_session_does(tmp_path):
 def test_a_cascade_session_is_a_cloud_call_too(tmp_path):
     """The voice core (docs/design/voice-core.md): Gemini ears and mouth, the Claude brain; no local model loads."""
     c, llm = gemini_app(tmp_path)
-    s = c.post("/v1/sessions", json={"topic": "Open discussion", "config": {"voice_mode": "cascade"}}).json()
+    cfg = {"voice_mode": "cascade", "brain": "gemini-3.5-flash-lite"}
+    s = c.post("/v1/sessions", json={"topic": "Open discussion", "config": cfg}).json()
     c.get(f"/v1/sessions/{s['id']}")
-    assert s["config"] == {"voice_mode": "cascade"} and llm.warmed == 0
+    assert s["config"] == cfg and llm.warmed == 0
     r = gemini_app(tmp_path, key=False)[0].post("/v1/sessions", json={"topic": "T", "config": {"voice_mode": "cascade"}})
     assert r.status_code == 400 and "GOOGLE_API_KEY" in r.json()["error"]
 
 
 @pytest.mark.parametrize("cfg, why", [
     ({"voice_mode": "telepathy"}, "voice_mode must be one of"),
+    ({"voice_mode": "cascade", "brain": "gpt-9"}, "brain must be one of"),
     ({"voice_mode": "gemini-live", "gemini_model": "gemini-1.0-pro"}, "gemini_model must be one of"),
     ({"voice_mode": "gemini-live", "gemini_voice": "Siri"}, "is not a Gemini voice"),
     ({"voice_mode": "gemini-live", "gemini_model": "gemini-3.8-live-extended-thinking", "gemini_personas": True},

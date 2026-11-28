@@ -9,7 +9,10 @@ from __future__ import annotations
 import os
 
 MODES = ("orb", "gemini-live", "cascade")
-CLOUD_MODES = ("gemini-live", "cascade")  # no local model runs; Gemini hears (cascade: Claude thinks, Gemini speaks)
+CLOUD_MODES = ("gemini-live", "cascade")
+# The voice core's brains (docs/design/voice-core.md): a Gemini model on the Gemini key, or "claude", the person's own
+# Claude login on this Mac (development only). The first is the default.
+BRAINS = ("gemini-3.5-flash-lite", "claude")  # no local model runs; Gemini hears (cascade: Claude thinks, Gemini speaks)
 MODELS = ("gemini-3.8-live", "gemini-3.8-live-extended-thinking")
 DEFAULT_MODEL = MODELS[0]
 VOICES = ("Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina",
@@ -72,8 +75,11 @@ def available() -> bool:
     return bool(os.environ.get(KEY, "").strip())
 
 
-def check(mode: str | None, model: str | None, voice: str | None, personas: bool = False) -> str | None:
+def check(mode: str | None, model: str | None, voice: str | None, personas: bool = False,
+          brain: str | None = None) -> str | None:
     """Why a session config cannot use these values, or None. Empty values mean the defaults."""
+    if brain and brain not in BRAINS:
+        return f"brain must be one of {', '.join(BRAINS)}, not {brain!r}."
     if mode and mode not in MODES:
         return f"voice_mode must be one of {', '.join(MODES)}, not {mode!r}."
     if model and model not in MODELS:

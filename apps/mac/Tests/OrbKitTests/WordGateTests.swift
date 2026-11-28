@@ -107,7 +107,9 @@ import Testing
         s.voice = "Puck"
         #expect(s.config.voiceMode == "cascade" && s.config.geminiModel == nil && s.config.geminiVoice == "Puck")
         #expect(s.config.geminiPersonas == nil && s.config.geminiSearch == nil && s.config.geminiScreen == true)
+        s.brain = "claude"
+        #expect(s.config.brain == "claude")
         let saved = try! JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(s))
-        #expect(saved.engine == .core)
+        #expect(saved.engine == .core && saved.brain == "claude")
     }
 }

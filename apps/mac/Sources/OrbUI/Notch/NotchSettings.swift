@@ -220,9 +220,16 @@ struct VoicePage: View {
                 SettingsRow(title: "How orb thinks",
                             detail: model.settings.engine == .live
                                 ? "One realtime model hears, thinks and speaks."
-                                : "Claude thinks and draws; Gemini hears and speaks. From your next call.") {
-                    Pills(options: [(VoiceEngine.live, "Live"), (.core, "Claude")],
+                                : "A brain writes what orb says and draws; Gemini hears and speaks. From your next call.") {
+                    Pills(options: [(VoiceEngine.live, "Live"), (.core, "Core")],
                           selection: $model.settings.engine, accent: accent)
+                }
+                if model.settings.engine == .core {
+                    SettingsRow(title: "Brain", detail: "Claude (this Mac) uses your Claude login; it is slower.") {
+                        Pills(options: Brains.all.map { ($0.id as String?, $0.name) }, selection: Binding(
+                            get: { model.settings.brain ?? Brains.standard },
+                            set: { model.settings.brain = $0 }), accent: accent)
+                    }
                 }
             }
             if model.settings.engine == .live, let models = model.gemini?.models, models.count > 1 {
