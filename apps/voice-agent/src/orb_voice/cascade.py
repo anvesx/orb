@@ -6,11 +6,15 @@ the ones a barge-in cut (`cut`), so a reply that LiveKit generated early and thr
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import AsyncIterable, AsyncIterator, Callable
 
+import numpy as np
+from livekit import rtc
 from livekit.agents import Agent, llm, utils
+from livekit.agents.utils import images
 from livekit.agents.voice.agent_activity import _SpeechHandleContextVar
 
 from orb_voice.script import Script
@@ -98,6 +102,61 @@ async def scripted(stream: AsyncIterable, script: Script, sink: Callable[[dict],
     count(made + len(ops), len(script.dropped))
     if script.dropped:
         log.info("drawings dropped", extra={"reply": script.reply, "why": "; ".join(script.dropped)})
+
+
+class ScreenView:
+    """What the brain sees: the newest frame of the app's screen track (1 frame a second, the one Gemini Live gets),
+    kept as it arrives. `changed()` gives it as a JPEG only when the screen looks different from the last one given,
+    so a tab switch reaches the brain within a second and an unchanged screen is not sent again (it stays in the
+    brain's history)."""
+
+    WIDTH = 1024
+    THRESHOLD = 6.0  # mean grey-level change of a 32 x 18 thumbnail, out of 255
+
+    def __init__(self):
+        self.frame: rtc.VideoFrame | None = None
+        self._seen: np.ndarray | None = None
+        self._readers: set[asyncio.Task] = set()
+
+    def watch(self, room: rtc.Room) -> None:
+        def subscribed(track, _publication, participant) -> None:
+            if track.kind == rtc.TrackKind.KIND_VIDEO and participant.kind != rtc.ParticipantKind.PARTICIPANT_KIND_AGENT:
+                task = asyncio.create_task(self._read(track))
+                self._readers.add(task)
+                task.add_done_callback(self._readers.discard)
+
+        room.on("track_subscribed", subscribed)
+        for p in room.remote_participants.values():
+            for pub in p.track_publications.values():
+                if pub.track is not None:
+                    subscribed(pub.track, pub, p)
+
+    async def _read(self, track) -> None:
+        async for ev in rtc.VideoStream(track):
+            self.frame = ev.frame
+
+    async def changed(self) -> bytes | None:
+        frame = self.frame
+        if frame is None:
+            return None
+        return await asyncio.get_running_loop().run_in_executor(None, self._jpeg_if_new, frame)
+
+    def _jpeg_if_new(self, frame: rtc.VideoFrame) -> bytes | None:
+        rgba = frame if frame.type == rtc.VideoBufferType.RGBA else frame.convert(rtc.VideoBufferType.RGBA)
+        pixels = np.frombuffer(rgba.data, dtype=np.uint8).reshape(rgba.height, rgba.width, 4)
+        ys = np.linspace(0, rgba.height - 1, 18).astype(int)
+        xs = np.linspace(0, rgba.width - 1, 32).astype(int)
+        thumb = pixels[np.ix_(ys, xs)][..., :3].mean(axis=2)
+        if self._seen is not None and float(np.abs(thumb - self._seen).mean()) < self.THRESHOLD:
+            return None
+        self._seen = thumb
+        size = images.ResizeOptions(width=self.WIDTH, height=round(self.WIDTH * frame.height / frame.width),
+                                    strategy="scale_aspect_fit")
+        return images.encode(frame, images.EncodeOptions(format="JPEG", quality=70, resize_options=size))
+
+    async def aclose(self) -> None:
+        for t in list(self._readers):
+            t.cancel()
 
 
 class ScriptAgent(Agent):

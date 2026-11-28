@@ -6,6 +6,7 @@ working folder. Without that, the first test carried 76k to 95k tokens of their 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import logging
 import tempfile
@@ -66,14 +67,24 @@ class ClaudeBrain:
         self._client, self._broken = None, False
         await self.open()
 
-    async def reply(self, text: str) -> AsyncIterator[str | Usage]:
+    @staticmethod
+    def _with_image(text: str, image: bytes):
+        """One user message with the screen as an image block, as the SDK takes it (a stream of message dicts)."""
+        async def one():
+            yield {"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": base64.b64encode(image).decode()}},
+                {"type": "text", "text": text}]}}
+        return one()
+
+    async def reply(self, text: str, image: bytes | None = None) -> AsyncIterator[str | Usage]:
         await self._lock.acquire()
         handed = False
         try:
             if self._broken:
                 await self._reopen()
             try:
-                await self._client.query(text)
+                await self._client.query(self._with_image(text, image) if image else text)
             except Exception as e:
                 self._broken = True
                 raise BrainError(f"the session did not take the message: {type(e).__name__}") from e

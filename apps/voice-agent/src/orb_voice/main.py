@@ -409,18 +409,29 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
     opening = asyncio.create_task(brain.open())
     clock = TurnClock(sid, bench, s.vad_min_silence)
     screen = ScreenTools(ctx.room, sid, bench, s.log_text, clock) if shared else None
-    reading: dict = {"task": None}  # the screen, read when the person stops (the app has read ahead, LAT-5)
+    # The screen's text (OCR) is read when the person starts speaking and again when they stop, one read at a time;
+    # the brain takes the newest one that is done, so it never waits for OCR (0.6 to 1.2 s). The picture comes from
+    # the app's screen track, at most a second old (cascade.ScreenView).
+    reading: dict = {"task": None, "text": None}
+    view = cascade.ScreenView() if screen else None
+
+    def read_screen() -> None:
+        if reading["task"] is not None and not reading["task"].done():
+            return
+
+        def done(t: asyncio.Task) -> None:
+            if not t.cancelled() and t.exception() is None and (text := cascade.screen_text(t.result())):
+                reading["text"] = text
+
+        reading["task"] = asyncio.create_task(screen.call(READ, {}, "screen", timed=False))
+        reading["task"].add_done_callback(done)
 
     async def screen_now() -> str | None:
-        task = reading["task"]
-        try:
-            return cascade.screen_text(await asyncio.shield(task)) if task else None
-        except Exception as e:  # the brain goes on without the screen
-            log.info("screen read failed", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
-            return None
+        return reading["text"]
 
     tracker = TurnTracker()
-    thinker = BrainLLM(brain, tracker=tracker, screen=screen_now if screen else None, model=s.brain_model)
+    thinker = BrainLLM(brain, tracker=tracker, screen=screen_now if screen else None,
+                       view=view.changed if view else None, model=s.brain_model)
     voice = cfg.get("gemini_voice") if cfg.get("gemini_voice") in gemini.VOICES else gemini.DEFAULT_VOICE
     vocabulary = [t.strip() for t in s.stt_vocabulary.split(",") if t.strip()]
     session = AgentSession(
@@ -466,13 +477,14 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
         screen.on_failure = tell
         drains.append(screen.drain)
     drains.append(brain.close)
+    if view:
+        view.watch(ctx.room)
+        drains.append(view.aclose)
 
     @session.on("user_state_changed")
-    def _stopped(ev) -> None:
-        if screen and ev.new_state == "listening":  # each stop replaces the read of the last one
-            if reading["task"] and not reading["task"].done():
-                reading["task"].cancel()
-            reading["task"] = asyncio.create_task(screen.call(READ, {}, "screen"))
+    def _person(ev) -> None:
+        if screen and ev.new_state in ("speaking", "listening"):
+            read_screen()
 
     played: set[str] = set()
 

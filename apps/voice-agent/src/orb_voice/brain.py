@@ -29,13 +29,14 @@ class Usage:
 
 
 class Brain(Protocol):
-    def reply(self, text: str) -> AsyncIterator[str | Usage]:
-        """The reply to one message: text pieces as they come, then the usage. Closing it early stops the reply."""
+    def reply(self, text: str, image: bytes | None = None) -> AsyncIterator[str | Usage]:
+        """The reply to one message, with the screen as a JPEG when it changed: text pieces as they come, then the
+        usage. Closing it early stops the reply."""
 
 
 def message(words: str, *, cut: str | None = None, unheard: bool = False, notes: list[str] = (),
-            screen: str | None = None) -> str:
-    lines = []
+            screen: str | None = None, image: bool = False) -> str:
+    lines = ["[orb] The image is the person's screen now."] if image else []
     if cut is not None:
         lines.append(f'[orb] You were cut off. The person heard only: "{cut}"')
     if unheard:
@@ -57,10 +58,12 @@ def cut_reply(chat_ctx: llm.ChatContext) -> str | None:
 class BrainLLM(llm.LLM):
     def __init__(self, brain: Brain, *, tracker: TurnTracker | None = None,
                  screen: Callable[[], Awaitable[str | None]] | None = None, screen_wait: float = 0.15,
+                 view: Callable[[], Awaitable[bytes | None]] | None = None,
                  first_timeout: float = 5.0, on_first: Callable[[], None] | None = None,
                  on_usage: Callable[[Usage], None] | None = None, model: str = "brain"):
         super().__init__()
         self._brain, self._tracker, self._screen, self._screen_wait = brain, tracker, screen, screen_wait
+        self._view = view
         self._first_timeout, self._on_first, self._on_usage, self._model = first_timeout, on_first, on_usage, model
         self._notes: list[str] = []
 
@@ -75,6 +78,16 @@ class BrainLLM(llm.LLM):
     def note(self, text: str) -> None:
         """Something the brain should know with the next message, such as a mark that was not found."""
         self._notes.append(text)
+
+    async def see(self) -> bytes | None:
+        """The screen as a JPEG when it changed since the brain last saw it; it stays in the session's history."""
+        if self._view is None:
+            return None
+        try:
+            return await asyncio.wait_for(self._view(), self._screen_wait)
+        except Exception as e:  # the brain goes on without the picture
+            log.info("screen view not ready for the brain", extra={"error": f"{type(e).__name__}: {e}"})
+            return None
 
     async def read_screen(self) -> str | None:
         if self._screen is None:
@@ -97,11 +110,12 @@ class _BrainStream(llm.LLMStream):
         words = turn_text(self._chat_ctx)
         if not words:
             return
+        screen, image = await asyncio.gather(b.read_screen(), b.see())
         text = message(words, cut=cut_reply(self._chat_ctx), unheard=b._tracker.sent() if b._tracker else False,
-                       notes=b._notes, screen=await b.read_screen())
+                       notes=b._notes, screen=screen, image=image is not None)
         b._notes = []
         rid = utils.shortuuid("brain_")
-        replies = b._brain.reply(text)
+        replies = b._brain.reply(text, image) if image is not None else b._brain.reply(text)
         try:
             try:
                 piece = await asyncio.wait_for(anext(replies), b._first_timeout)

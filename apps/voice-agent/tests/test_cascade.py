@@ -60,3 +60,26 @@ def test_the_rules_teach_the_tags_only_when_the_screen_is_shared():
     assert "[orb]" in with_screen and "[orb]" in without
     for tag in ("<mark", "<explain", "<beat", "<revise", "<erase", "<undo"):
         assert tag in with_screen and tag not in without
+
+
+def test_the_screen_view_gives_a_jpeg_only_when_the_screen_changed():
+    from livekit import rtc
+
+    def frame(shade):
+        w, h = 320, 200
+        return rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, bytes([shade, shade, shade, 255]) * (w * h))
+
+    async def go():
+        view = cascade.ScreenView()
+        none = await view.changed()
+        view.frame = frame(20)
+        first = await view.changed()
+        same = await view.changed()
+        view.frame = frame(22)  # a cursor blink, compression noise: the same screen
+        noise = await view.changed()
+        view.frame = frame(200)  # another tab
+        other = await view.changed()
+        return none, first, same, noise, other
+
+    none, first, same, noise, other = asyncio.run(go())
+    assert none is None and first[:2] == b"\xff\xd8" and same is None and noise is None and other[:2] == b"\xff\xd8"

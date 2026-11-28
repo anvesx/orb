@@ -36,6 +36,8 @@ class FakeClient:
         self.connected = True
 
     async def query(self, prompt):
+        if not isinstance(prompt, str):  # a message with an image: the SDK's stream of message dicts
+            prompt = [m async for m in prompt]
         self.sent.append(prompt)
         for m in self.replies.pop(0):
             await self.queue.put(m)
@@ -268,3 +270,40 @@ def test_a_session_that_dies_is_an_error_and_the_next_reply_opens_a_new_one():
     finally:
         FakeClient.receive_response = original
     assert first.closed and second.connected
+
+
+def test_a_screen_image_goes_with_the_message_as_an_image_block():
+    fake = FakeClient([[delta("I see Chrome."), result()]])
+
+    async def go():
+        brain = ClaudeBrain("sys", client=fake)
+        await brain.open()
+        return [x async for x in brain.reply("what is this", image=b"\xff\xd8jpeg")]
+
+    asyncio.run(go())
+    (msg,) = fake.sent[0]
+    content = msg["message"]["content"]
+    assert content[0]["type"] == "image" and content[0]["source"]["media_type"] == "image/jpeg"
+    assert content[-1] == {"type": "text", "text": "what is this"}
+
+
+def test_the_screen_view_goes_to_the_brain_only_when_it_changed():
+    class Seeing(Recorder):
+        def __init__(self):
+            super().__init__()
+            self.images = []
+
+        async def reply(self, text, image=None):
+            self.images.append(image)
+            async for x in super().reply(text):
+                yield x
+
+    brain, frames = Seeing(), iter([b"one", None])
+
+    async def view():
+        return next(frames)
+
+    run_llm(brain, chat(("user", "hi")), chat(("user", "hi"), ("assistant", "ok"), ("user", "and now")), view=view)
+    assert brain.images == [b"one", None]
+    assert "[orb] The image is the person's screen now." in brain.messages[0]
+    assert "[orb]" not in brain.messages[1]
