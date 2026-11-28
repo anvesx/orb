@@ -35,7 +35,14 @@ public protocol VoiceTransport: AnyObject, Sendable {
     func setMicrophone(_ on: Bool) async throws
     /// Answers the agent's RPC `method` with `handler` (payload in, answer out) for the rest of the call.
     func serve(_ method: String, _ handler: @escaping @Sendable (String) async -> String) async
+    /// Calls `method` on the voice agent in the room; a worker without it answers an error, which is only logged.
+    func tellAgent(_ method: String, _ payload: String) async
     /// Publishes the call's screen track; nil when it could not.
     func startScreen() async -> ScreenSink?
     func disconnect() async
+}
+
+extension VoiceTransport {
+    /// Transports with no agent to tell (the card demo, the gallery) say nothing.
+    public func tellAgent(_ method: String, _ payload: String) async {}
 }

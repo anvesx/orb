@@ -159,6 +159,28 @@ class ScreenView:
             t.cancel()
 
 
+TURN = "orb.turn"
+FINAL_WAIT = 1.5  # s: the longest wait for the final words after the person let go of the key
+
+
+def turn_signal(session, detector, payload: str) -> None:
+    """Who ends the person's turn, as the app says (CallMachine.TurnSignal): while the key is held the person does, so
+    the end-of-turn model is off and the release ends the turn at once; hands-free gives the turn back to the model."""
+    try:
+        turn = json.loads(payload).get("turn")
+    except (ValueError, AttributeError):
+        return
+    if turn == "hold":
+        session.update_options(turn_detection="manual")
+    elif turn == "free":
+        session.update_options(turn_detection=detector)
+    elif turn == "end":
+        session.commit_user_turn(transcript_timeout=FINAL_WAIT)
+    else:
+        return
+    log.info("turn signal", extra={"turn": turn})
+
+
 class ScriptAgent(Agent):
     def __init__(self, instructions: str, sink: Callable[[dict], None], count: Callable[[int, int], None]):
         super().__init__(instructions=instructions)

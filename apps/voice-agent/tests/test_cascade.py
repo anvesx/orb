@@ -83,3 +83,20 @@ def test_the_screen_view_gives_a_jpeg_only_when_the_screen_changed():
 
     none, first, same, noise, other = asyncio.run(go())
     assert none is None and first[:2] == b"\xff\xd8" and same is None and noise is None and other[:2] == b"\xff\xd8"
+
+
+def test_the_turn_signal_switches_who_ends_the_turn():
+    class Session:
+        def __init__(self):
+            self.calls = []
+
+        def update_options(self, **kw):
+            self.calls.append(("options", kw["turn_detection"]))
+
+        def commit_user_turn(self, **kw):
+            self.calls.append(("commit", kw["transcript_timeout"]))
+
+    session, model = Session(), object()
+    for payload in ('{"turn":"hold"}', '{"turn":"end"}', '{"turn":"free"}', "not json", '{"turn":"dance"}'):
+        cascade.turn_signal(session, model, payload)
+    assert session.calls == [("options", "manual"), ("commit", cascade.FINAL_WAIT), ("options", model)]

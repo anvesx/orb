@@ -35,8 +35,13 @@ public enum CallEvent: Equatable, Sendable {
     case idleTimeout, hangUp, newSession, micDenied
 }
 
+/// Who ends the person's turn, told to the worker (voice-core.md): `hold` while the key is held (the release ends
+/// it, `end`), `free` in hands-free (the worker's end-of-turn model decides).
+public enum TurnSignal: String, Equatable, Sendable { case hold, free, end }
+
 public enum CallEffect: Equatable, Sendable {
     case prepare, cancelPrepare
+    case turn(TurnSignal)
     case connect(VoiceToken), disconnect
     case setMic(Bool), startTail
     case startAgentJoinTimer, cancelAgentJoinTimer
@@ -61,9 +66,10 @@ public enum CallMachine {
         case (.live, .toggleHandsFree):
             s.handsFree.toggle()
             let mic = s.handsFree || s.keyDown
-            guard mic != s.micOn else { return (s, []) }
+            let turn = CallEffect.turn(s.handsFree ? .free : .hold)
+            guard mic != s.micOn else { return (s, [turn]) }
             s.micOn = mic
-            return (s, [.setMic(mic), .restartIdleTimer])
+            return (s, [.setMic(mic), turn, .restartIdleTimer])
         case (_, .toggleHandsFree):  // preparing or connecting: decided at the join
             s.handsFree.toggle()
             return (s, [])
@@ -71,14 +77,14 @@ public enum CallMachine {
             s.keyDown = true
             guard s.phase == .live, !s.micOn else { return (s, []) }  // pending, or the tail is still open
             s.micOn = true
-            return (s, [.setMic(true), .restartIdleTimer])
+            return (s, [.setMic(true)] + (s.handsFree ? [] : [.turn(.hold)]) + [.restartIdleTimer])
         case (_, .talkUp):
             s.keyDown = false
             return (s, s.phase == .live && s.micOn && !s.handsFree ? [.startTail] : [])
         case (.live, .tailElapsed):
             guard !s.keyDown, !s.handsFree, s.micOn else { return (s, []) }
             s.micOn = false
-            return (s, [.setMic(false), .restartIdleTimer])
+            return (s, [.setMic(false), .turn(.end), .restartIdleTimer])
 
         case (.preparing, .prepared(let token)):
             s.phase = .connecting
@@ -93,7 +99,7 @@ public enum CallMachine {
         case (.live, .agentJoined):
             s.agentJoined = true
             if s.warning == agentJoinWarning { s.warning = nil }
-            return (s, [.cancelAgentJoinTimer])
+            return (s, [.cancelAgentJoinTimer, .turn(s.handsFree ? .free : .hold)])
         case (.live, .agentState(let a)):
             s.agent = a
             return (s, a == .speaking || a == .thinking ? [.restartIdleTimer] : [])

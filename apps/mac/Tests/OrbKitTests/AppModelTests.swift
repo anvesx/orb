@@ -48,10 +48,12 @@ final class FakeTransport: VoiceTransport, @unchecked Sendable {
         return stream
     }
     var served: [String: @Sendable (String) async -> String] = [:]
+    var told: [String] = []
     var screens = 0
 
     func setMicrophone(_ on: Bool) async throws { mic.append(on) }
     func serve(_ method: String, _ handler: @escaping @Sendable (String) async -> String) async { served[method] = handler }
+    func tellAgent(_ method: String, _ payload: String) async { told.append(payload) }
     func startScreen() async -> ScreenSink? {
         screens += 1
         return { _ in }

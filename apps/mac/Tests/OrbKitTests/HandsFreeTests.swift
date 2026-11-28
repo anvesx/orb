@@ -11,7 +11,7 @@ import Testing
     @Test func anotherDoubleTapClosesTheMicAndKeepsTheCallWarm() {
         let live = run([.toggleHandsFree, .prepared(token), .joined]).0
         let (s, fx) = run([.toggleHandsFree], from: live)
-        #expect(s.phase == .live && !s.handsFree && !s.micOn && fx == [.setMic(false), .restartIdleTimer])
+        #expect(s.phase == .live && !s.handsFree && !s.micOn && fx == [.setMic(false), .turn(.hold), .restartIdleTimer])
     }
 
     @Test func holdingAndReleasingTheKeyDoesNotCloseAHandsFreeMic() {
@@ -23,7 +23,7 @@ import Testing
     @Test func handsFreeFromAWarmCallOpensTheMic() {
         let warm = run([.talkDown, .talkUp, .prepared(token), .joined]).0
         let (s, fx) = run([.toggleHandsFree], from: warm)
-        #expect(s.micOn && fx == [.setMic(true), .restartIdleTimer])
+        #expect(s.micOn && fx == [.setMic(true), .turn(.free), .restartIdleTimer])
     }
 
     @Test func aSilentHandsFreeCallEndsAfterTheIdleTimeoutButNotWhileOrbSpeaks() {

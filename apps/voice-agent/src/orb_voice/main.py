@@ -434,6 +434,7 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
                        view=view.changed if view else None, model=s.brain_model)
     voice = cfg.get("gemini_voice") if cfg.get("gemini_voice") in gemini.VOICES else gemini.DEFAULT_VOICE
     vocabulary = [t.strip() for t in s.stt_vocabulary.split(",") if t.strip()]
+    detector = inference.TurnDetector(version="v1-mini")
     session = AgentSession(
         stt=Ears(vocabulary=vocabulary or None),
         vad=vad,
@@ -441,7 +442,7 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
         tts=mouth(voice, first_clause=s.first_clause, first_max=s.first_max),
         use_tts_aligned_transcript=True,  # each line's words reach the app when its audio starts
         turn_handling={
-            "turn_detection": inference.TurnDetector(version="v1-mini"),
+            "turn_detection": detector,  # hands-free; while the key is held the person ends the turn (turn_signal)
             "endpointing": {"min_delay": s.min_delay, "max_delay": s.max_delay},
             "interruption": {"mode": "vad", "min_duration": s.min_interruption, "min_words": s.min_interruption_words,
                              "false_interruption_timeout": 2.0, "resume_false_interruption": True},
@@ -519,6 +520,11 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
         log.error("voice core: the brain did not start", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
         bench.send("error", error="orb's brain (Claude) did not start: is the Claude app or CLI signed in?")
         return
+    async def turn(data: rtc.RpcInvocationData) -> str:
+        cascade.turn_signal(session, detector, data.payload)
+        return "{}"
+
+    ctx.room.local_participant.register_rpc_method(cascade.TURN, turn)
     agent = cascade.ScriptAgent(instructions, to_app, clock.drew)
     await session.start(room=ctx.room, agent=agent)
     bench.send("session", session=sid, stt="gemini (transcribe)", llm=f"claude ({s.brain_model})", tts="gemini",

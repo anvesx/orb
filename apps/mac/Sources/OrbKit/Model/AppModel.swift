@@ -171,6 +171,8 @@ public final class AppModel {
                 await previous?.value
                 try? await transport.setMicrophone(on)
             }
+        case .turn(let signal):
+            Task { [transport] in await transport.tellAgent("orb.turn", #"{"turn":"\#(signal.rawValue)"}"#) }
         case .startTail:
             after("tail", timing.tail) { $0.send(.tailElapsed) }
         case .startAgentJoinTimer:
