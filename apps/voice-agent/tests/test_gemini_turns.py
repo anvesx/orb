@@ -178,14 +178,38 @@ def test_a_failed_read_on_a_turn_without_a_call_is_logged(caplog):
     assert any(r.levelname == "ERROR" and r.getMessage().startswith("persona note failed") for r in caplog.records)
 
 
+def test_a_slow_note_never_holds_the_reply_past_the_budget_and_the_last_note_steers_it(monkeypatch, caplog):
+    """The note comes from an outside reader in 1.3 to 6.3 s; Gemini waited for it on every turn, and when the person
+    spoke again it cancelled the call: no reply at all (2026-11-29). Now a late note gives Gemini the newest ready one
+    in time, and the late one steers the next turn."""
+    monkeypatch.setattr(gemini_turns, "NOTE_BUDGET", 0.1)
+    delays = [0.0, 0.0, 0.4, 0.0]  # turn 1: note, reply; turn 2: a slow note, reply
+    posts = []
+
+    async def handler(req):
+        posts.append(req.url.path.rsplit("/", 1)[-1])
+        await asyncio.sleep(delays.pop(0))
+        if req.url.path.endswith("/notes"):
+            note = f"Persona {len(posts)}."
+            return httpx.Response(200, json={"read": {}, "decision": {**DECISION, "note": note}})
+        return httpx.Response(200, json={"check": {"debt": "D1", "done": True}, "state": {}})
+
+    with caplog.at_level("INFO", logger="orb.voice"):
+        (first, _, second, _), _ = call(httpx.MockTransport(handler), [ask, say(), note("And what about cookies?"), say()])
+    assert first == "Persona 1." and second == "Persona 1."  # the newest ready note, not the fallback
+    assert posts == ["notes", "replies", "notes", "replies"]  # the slow note still reaches the ledger, in order
+    late = logged(caplog)[1]
+    assert late.note_late is True and late.note_error is None
+
+
 def test_a_slow_brain_gives_the_fallback_in_time_and_the_late_persona_is_not_logged(monkeypatch, caplog):
-    monkeypatch.setattr(gemini_turns, "NOTE_TIMEOUT", 0.05)
+    monkeypatch.setattr(gemini_turns, "NOTE_BUDGET", 0.05)
     transport, _ = service(delay=0.3)
     with caplog.at_level("INFO", logger="orb.voice"):
         (got, _), _ = call(transport, [ask, say()])
-    assert got == FALLBACK
+    assert got == FALLBACK  # no note was ever ready
     (turn,) = logged(caplog)
-    assert "TimeoutError" in turn.note_error and turn.persona is None and turn.done is True
+    assert turn.note_late is True and turn.persona is None and turn.done is True
 
 
 @pytest.mark.parametrize("a, b, ratio", [("Store it in Redis.", "store it in redis", 1.0), ("", "x", None),

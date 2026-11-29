@@ -103,8 +103,8 @@ def play_the_app(room: rtc.Room, call: Call) -> None:
 
 
 async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen: bool = False, tool: str = "",
-                max_silence: float = 3.0, fault: str = "", expect_failure: str = "") -> int:
-    config = {"voice_mode": mode, "gemini_screen": screen}
+                max_silence: float = 3.0, fault: str = "", expect_failure: str = "", personas: bool = False) -> int:
+    config = {"voice_mode": mode, "gemini_screen": screen, "gemini_personas": personas}
     async with httpx.AsyncClient(base_url=agent_url, timeout=15) as http:
         sid = (await http.post("/v1/sessions", json={"topic": "Open discussion", "config": config})).json()["id"]
         t = (await http.post("/v1/voice/token", json={"session_id": sid})).json()
@@ -232,9 +232,10 @@ def main() -> None:
     p.add_argument("--max-silence", type=float, default=3.0)
     p.add_argument("--fault", default="", help="a fault for a worker started with ORB_FAULTS=1")
     p.add_argument("--expect-failure", default="", help="the failure code the call must end with")
+    p.add_argument("--personas", action="store_true", help="Gemini Live asks for orb's persona note each turn")
     a = p.parse_args()
     sys.exit(asyncio.run(check(a.agent, a.mode, a.timeout, a.say, a.screen or bool(a.expect_tool), a.expect_tool,
-                               a.max_silence, a.fault, a.expect_failure)))
+                               a.max_silence, a.fault, a.expect_failure, a.personas)))
 
 
 if __name__ == "__main__":
