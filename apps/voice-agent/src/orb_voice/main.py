@@ -56,12 +56,17 @@ def setup(proc: JobProcess) -> None:
                                            prefix_padding_duration=s.vad_prefix, activation_threshold=s.vad_threshold)
 
 
+# LiveKit's worker stops after 16 failed connects, about 7 minutes offline; a Mac is offline or asleep for longer, and
+# then orb had no voice until someone restarted it. At most 10 s apart, this keeps trying for months.
+LIVEKIT_RETRIES = 1_000_000
+
+
 def make_server() -> AgentServer:
     load_repo_env()
     check_livekit()
     # the health server binds 127.0.0.1 only (the default is every interface); one process waits warm for the next job
     return AgentServer(setup_fnc=setup, host="127.0.0.1", port=int(os.environ.get("ORB_VOICE_PORT", "8081")),
-                       num_idle_processes=1, initialize_process_timeout=60.0)
+                       num_idle_processes=1, initialize_process_timeout=60.0, max_retry=LIVEKIT_RETRIES)
 
 
 server = make_server()
