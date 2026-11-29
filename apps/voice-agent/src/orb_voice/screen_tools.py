@@ -29,6 +29,7 @@ Kind = Literal["text", "ui", "visual"]
 Style = Literal["underline", "box", "marker", "circle", "strike", "arrow", "connect", "number", "check", "cross",
                 "frame", "spotlight"]
 Layout = Literal["auto", "row", "column", "grid", "cycle", "hub", "tree"]
+Size = Literal["normal", "large", "full"]
 MAX_BEATS = 6
 TIMEOUT = 9.0  # the app's own budgets end first (sight 6 s); this only catches an app that is gone
 NOT_SHARED = "The person's screen is not shared in this call: no orb app is in the room."
@@ -145,8 +146,9 @@ class ScreenTools:
             return self.draw("mark", canvas_op("mark", **fields))
 
         @function_tool(name="explain")
-        async def explain(about: str, title: str, beats: list[str], layout: Layout = "auto") -> ToolResult | str:
-            """Draw a small diagram on the person's screen while you explain a flow, a structure or a comparison. Call
+        async def explain(about: str, title: str, beats: list[str], layout: Layout = "auto",
+                          size: Size = "normal") -> ToolResult | str:
+            """Draw a diagram on the person's screen while you explain a flow, a structure or a comparison. Call
             it, then explain in your own natural sentences; each part draws when you say its phrase, so work the
             phrases in, in order.
 
@@ -155,11 +157,14 @@ class ScreenTools:
                 title: 1 to 4 words.
                 beats: 2 to 6 phrases of 2 to 5 words, in the order you will reach them.
                 layout: "row", "column", "grid", "cycle", "hub" or "tree" as a hint, or "auto".
+                size: "normal"; "large" when the person asks for a big or detailed diagram; "full" when they ask for
+                    it to fill the screen.
             """
             if not 2 <= len(beats) <= MAX_BEATS:
                 return json.dumps({"error": f"An explanation needs 2 to {MAX_BEATS} beats."})
+            extra = {} if size == "normal" else {"size": size}
             return self.draw("explain", canvas_op("explain", about=about, title=title, beats=beats,
-                                                        layout=layout))
+                                                        layout=layout, **extra))
 
         @function_tool(name="revise")
         async def revise(id: str, change: str) -> ToolResult:

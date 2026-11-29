@@ -67,6 +67,8 @@ public final class AppModel {
     let timing: Timing
     let microphone: @Sendable () async -> Bool
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
+    /// The frame of the display each card is on: a card's layout stays inside it (CalmSpace.inner).
+    @ObservationIgnored var cardDisplays: [String: CGRect] = [:]
     @ObservationIgnored var micChain: Task<Void, Never>?
 
     public init(transport: VoiceTransport, screen: ScreenService? = nil, settings: Settings = .load(),
@@ -160,6 +162,7 @@ public final class AppModel {
             draw(.callEnded)
             pacer = PacerState()
             gate = WordGateState()
+            cardDisplays = [:]
             reveals = []
             sharing = false
             Task { [screen] in
@@ -347,8 +350,9 @@ public final class AppModel {
         guard call.phase == .live else { return .failed("The call ended.") }
         let id = op.opId  // the worker's id, so its tool answers before the card exists (voice-latency.md LAT-2)
         let title = op.title.flatMap { $0.isEmpty ? nil : $0 } ?? about
-        draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues)),
-                             anchor: place(id, beats: cues.count, in: room)),
+        let size = op.size.flatMap(Card.Size.init(rawValue:)) ?? .normal
+        draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues, size: size)),
+                             anchor: place(id, beats: cues.count, size: size, in: room)),
                   opID: op.opId, at: .now))
         write(id, on: screen) { jpeg, context in
             SketchRequest(image: jpeg, about: about, title: title, beats: cues, layout: op.layout ?? "auto", context: context)
@@ -357,16 +361,17 @@ public final class AppModel {
     }
 
     /// The paper of card `id`: the calmest place on the display, near the newest mark.
-    func place(_ id: String, beats: Int, in room: ScreenRoom) -> Anchor {
+    func place(_ id: String, beats: Int, size: Card.Size = .normal, in room: ScreenRoom) -> Anchor {
         let marks = canvas.annotations.filter { $0.card == nil && $0.anchor.displayID == room.displayID }
         let topic = marks.last.map { CGPoint(x: $0.anchor.bounds.midX, y: $0.anchor.bounds.midY) }
         let (placed, ms) = Telemetry.draw.interval("card.place") {
-            CalmSpace.place(beats: beats, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
+            CalmSpace.place(beats: beats, size: size, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
         }
+        cardDisplays[id] = room.grid.bounds
         let p = placed.paper.integral
         Telemetry.draw.event("draw.card.placed", [
             "id": .name(id), "display": .int(Int(room.displayID)), "rect": .name("\(Int(p.minX)),\(Int(p.minY)) \(Int(p.width))x\(Int(p.height))"),
-            "busyness": .number(Double(placed.busyness)), "scale": .number(Double(placed.scale)),
+            "size": .name(size.rawValue), "busyness": .number(Double(placed.busyness)), "scale": .number(Double(placed.scale)),
             "fallback": .name("\(placed.fallback)"), "ms": .number(ms),
         ])
         return .screen(displayID: room.displayID, rects: [placed.paper], frameID: room.frameID)
@@ -382,7 +387,11 @@ public final class AppModel {
         let card = Card(title: op.title ?? "", body: .diagram(fixed), beats: fixed.beats.map { Beat(cue: "", reveals: $0.reveals) })
         let at = op.atWord ?? 0
         let starts = op.beatWords ?? []
-        let annotation = Annotation(id: op.opId, kind: .card(card), anchor: place(op.opId, beats: count, in: room))
+        var anchor = place(op.opId, beats: count, in: room)
+        if let paper = card.layout(on: anchor.bounds, within: CalmSpace.inner(room.grid.bounds))?.paper {
+            anchor = .screen(displayID: room.displayID, rects: [paper], frameID: room.frameID)
+        }
+        let annotation = Annotation(id: op.opId, kind: .card(card), anchor: anchor)
         gated(.hold(reply: reply, [Held(at: at, item: .add(annotation, opID: op.opId))] + (0..<count).map { k in
             Held(at: max(at, k < starts.count ? starts[k] : at), item: .reveal(card: op.opId, upTo: k + 1))
         }))
@@ -490,14 +499,19 @@ public final class AppModel {
             "model": .name(sketched.model), "nodes": .int(spec.nodes.count), "edges": .int(spec.edges.count),
             "repaired": .name("\(sketched.repaired || spec != sketched.spec)"), "revise": .name("\(revising)"),
         ])
-        let (layout, msLayout) = Telemetry.draw.interval("sketch.layout") { drawn.layout(on: annotation.anchor.bounds)! }
+        let within = cardDisplays[id].map(CalmSpace.inner)
+        let (layout, msLayout) = Telemetry.draw.interval("sketch.layout") {
+            let first = drawn.layout(on: annotation.anchor.bounds, within: within)!
+            return drawn.layout(on: first.paper, within: within)!  // as every later layout sees it, on its final paper
+        }
         Telemetry.draw.event("draw.layout", [
             "id": .name(id), "template": .name(layout.diagram.layout.rawValue), "asked": .name(spec.layout.rawValue),
             "scale": .number(Double(layout.diagram.scale)),
             "min_font": .number(Double(Lettering.label.size * layout.diagram.scale)), "ms": .number(msLayout),
             "problems": .int(layout.problems.count), "first_problem": .name(layout.problems.first.map { "\($0)" } ?? ""),
+            "paper": .name("\(Int(layout.paper.minX)),\(Int(layout.paper.minY)) \(Int(layout.paper.width))x\(Int(layout.paper.height))"),
         ])
-        draw(.revise(id, spec: spec))
+        draw(.revise(id, spec: spec, paper: layout.paper))
         if revising {
             let (before, after) = (Set(card.spec?.parts ?? []), Set(spec.parts))
             Telemetry.draw.event("draw.revise", ["id": .name(id), "added": .int(after.subtracting(before).count),

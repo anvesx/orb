@@ -5,6 +5,7 @@
     {"v": 2, "op": "mark", "opId": "a3", "target": "the Export button", "kind": "ui", "style": "underline", "note": "here"},
     {"v": 2, "op": "mark", "opId": "a4", "target": "Price", "kind": "text", "style": "connect", "to": "Total", "toKind": "text", "note": ""},
     {"v": 2, "op": "explain", "opId": "a5", "about": "how a read goes through the cache", "title": "Read path", "beats": ["a request comes in", "the cache answers hits", "misses go to the database"], "layout": "row"},
+    {"v": 2, "op": "explain", "opId": "a6", "about": "the whole order pipeline", "title": "Order pipeline", "beats": ["the cart", "payment", "the warehouse", "delivery"], "layout": "row", "size": "full"},
     {"v": 2, "op": "revise", "opId": "a6", "id": "c1", "change": "put a CDN before the cache"},
     {"v": 2, "op": "erase", "opId": "a7", "id": "m2"},
     {"v": 2, "op": "erase", "opId": "a8", "id": "all"},

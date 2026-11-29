@@ -71,6 +71,27 @@ import Testing
         #expect(rect.minX >= 600)
     }
 
+    /// 2026-11-29: cards were placed at x = 0, and a card that then grew went off the screen.
+    @Test func keepsAMarginFromTheScreenEdges() {
+        let g = grid { column, _ in column < 16 ? 0 : 1 }  // calm only along the left edge
+        let rect = try! #require(CalmSpace.find(card, in: g))
+        #expect(rect.minX >= CalmSpace.margin)
+        #expect(CalmSpace.inner(g.bounds).contains(rect))
+    }
+
+    @Test func aLargeCardAsksForMoreRoomAndAFullOneForTheWholeScreen() {
+        let screen = grid().bounds
+        let normal = CalmSpace.paper(beats: 3, size: .normal, on: screen)
+        let large = CalmSpace.paper(beats: 3, size: .large, on: screen)
+        #expect(normal == CGSize(width: 360, height: 240))
+        #expect(large.width > normal.width * 1.5 && large.height > normal.height * 1.5)
+        #expect(CalmSpace.paper(beats: 3, size: .full, on: screen) == CalmSpace.inner(screen).size)
+
+        let room = ScreenRoom(displayID: 1, frameID: 1, grid: grid(), avoid: [], pointer: CGPoint(x: 600, y: 360))
+        let full = CalmSpace.place(beats: 3, size: .full, in: room)
+        #expect(full.paper == CalmSpace.inner(screen) && !full.fallback)
+    }
+
     @Test func nothingWhenTheCardCannotFitAnywhere() {
         let g = grid()
         #expect(CalmSpace.find(CGSize(width: 2000, height: 300), in: g) == nil)

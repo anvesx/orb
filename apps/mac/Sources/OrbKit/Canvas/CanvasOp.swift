@@ -21,6 +21,8 @@ public struct CanvasOp: Codable, Equatable, Sendable {
     public var layout: String?
     public var id: String?
     public var change: String?
+    /// explain: "normal" (the default), "large" or "full", how much of the screen the card may take.
+    public var size: String?
     /// The voice core: the reply the op belongs to, the words of it spoken before the op, a card's inline spec and the
     /// word at which each of its beats starts. A Gemini Live op has none of them.
     public var reply: String?

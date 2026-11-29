@@ -89,6 +89,8 @@ def test_every_tool_sends_the_op_of_the_shared_fixture():
     run(tool(tools, "explain")(about="how a read goes through the cache", title="Read path",
                                beats=["a request comes in", "the cache answers hits", "misses go to the database"],
                                layout="row"))
+    run(tool(tools, "explain")(about="the whole order pipeline", title="Order pipeline",
+                               beats=["the cart", "payment", "the warehouse", "delivery"], layout="row", size="full"))
     run(tool(tools, "revise")(id="c1", change="put a CDN before the cache"))
     run(tool(tools, "erase")(id="m2"))
     run(tool(tools, "erase")(id="all"))
@@ -102,7 +104,7 @@ def test_every_tool_sends_the_op_of_the_shared_fixture():
 
 def test_the_contract_fixture_has_the_shapes_the_tools_send():
     fields = {"v", "op", "opId", "target", "kind", "style", "to", "toKind", "note", "about", "title", "beats",
-              "layout", "id", "change"}
+              "layout", "id", "change", "size"}
     for op in CONTRACT["ops"]:
         assert set(op) <= fields and op["v"] == 2
         if op["op"] == "mark":
@@ -149,6 +151,18 @@ def test_a_drawing_asks_for_words_unless_orb_is_already_speaking():
     assert run(go("speaking", "explain", **card)) is False
     assert run(go("thinking", "mark", target="Tea", kind="text")) is True
     assert run(go("thinking", "erase", id="last")) is False  # an edit needs no words
+
+
+def test_a_big_or_full_screen_diagram_is_asked_for_by_size():
+    async def go(**size):
+        local = Local()
+        tools = ScreenTools(Room(local), "s1")
+        await tool(tools, "explain")(about="tea", title="Tea", beats=["boil", "steep"], **size)
+        await tools.drain()
+        return local.calls[0][2]
+
+    assert "size" not in run(go())  # the app's default
+    assert run(go(size="full"))["size"] == "full"
 
 
 def test_explain_asks_for_natural_speech_not_the_beats_word_for_word():

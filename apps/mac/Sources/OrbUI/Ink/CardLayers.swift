@@ -134,14 +134,14 @@ public final class CardLayers {
     // MARK: - Plans
 
     func titlePlan(_ card: Card) -> InkPlan {
-        guard let layout = card.layout(on: paper) else { return CardInk.pending(card.title, paper: paper, card: id, palette: palette) }
+        guard let layout = card.layout(on: paper, within: CalmSpace.inner(root.bounds)) else { return CardInk.pending(card.title, paper: paper, card: id, palette: palette) }
         let plan = CardInk.plan(layout, card: id, palette: palette)
         return InkPlan(pieces: plan.pieces.filter { $0.part == "\(id)/title" })
     }
 
     /// The diagram's ink, by part.
     func replan(_ card: Card) {
-        guard let layout = card.layout(on: paper) else { return }
+        guard let layout = card.layout(on: paper, within: CalmSpace.inner(root.bounds)) else { return }
         let plan = CardInk.plan(layout, card: id, palette: palette)
         let prefix = "\(id)/"
         plans = Dictionary(grouping: plan.pieces.filter { $0.part != "\(id)/title" }) { String($0.part.dropFirst(prefix.count)) }

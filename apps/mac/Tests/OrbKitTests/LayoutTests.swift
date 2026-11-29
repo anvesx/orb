@@ -178,6 +178,29 @@ func synthetic(_ layout: DiagramSpec.Layout, _ n: Int, labelled: Bool = true) ->
         #expect(card.paper.width > paper.width || card.paper.height > paper.height)
     }
 
+    /// 2026-11-29: a card at the left edge grew around its centre and its title went off the screen.
+    @Test func aCardThatGrowsAtTheEdgeStaysOnTheScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1200, height: 720)
+        let within = CalmSpace.inner(screen)
+        for paper in [CGRect(x: 24, y: 300, width: 360, height: 240), CGRect(x: 816, y: 456, width: 360, height: 240)] {
+            let card = DiagramLayout.card(title: "Twelve services", spec: synthetic(.grid, 12), measure: fakeMeasure,
+                                          paper: paper, within: within)
+            #expect(card.paper.width > paper.width || card.paper.height > paper.height)
+            #expect(within.insetBy(dx: -0.5, dy: -0.5).contains(card.paper), "\(card.paper)")
+            #expect(card.problems.isEmpty, "\(card.problems)")
+        }
+    }
+
+    @Test func aBigCardDrawsItsDiagramBig() {
+        let paper = CGRect(x: 24, y: 24, width: 1152, height: 656)
+        let normal = DiagramLayout.card(title: "Tea", spec: synthetic(.row, 3), measure: fakeMeasure, paper: paper)
+        let full = DiagramLayout.card(title: "Tea", spec: synthetic(.row, 3), measure: fakeMeasure, paper: paper,
+                                      largest: Card.Size.full.largest)
+        #expect(normal.diagram.scale <= DiagramLayout.largest)
+        #expect(full.diagram.scale > 1.5)
+        #expect(full.problems.isEmpty, "\(full.problems)")
+    }
+
     func distance(_ p: CGPoint, to rect: CGRect) -> CGFloat {
         let dx = max(rect.minX - p.x, 0, p.x - rect.maxX), dy = max(rect.minY - p.y, 0, p.y - rect.maxY)
         return hypot(dx, dy)

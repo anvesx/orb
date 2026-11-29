@@ -4,7 +4,8 @@ import OrbKit
 /// `ORB_DRAW_DEMO=card`: a scripted call with no network. orb "explains" a cached read: the paper and title go down,
 /// a fixed diagram arrives after a writer-like pause, its three beats draw in step with a scripted transcript, then a
 /// mark finds a node on the card, the card is revised, the revision undone and everything erased. The model, canvas,
-/// pacer and renderer are the real ones; only the voice and the agent service are stand-ins.
+/// pacer and renderer are the real ones; only the voice and the agent service are stand-ins. `ORB_DRAW_DEMO_SIZE`
+/// (large, full) asks for a bigger card.
 @MainActor
 enum CardDemo {
     static var wanted: Bool { ProcessInfo.processInfo.environment["ORB_DRAW_DEMO"] == "card" }
@@ -49,7 +50,8 @@ enum CardDemo {
             Telemetry.draw.event("draw.demo", ["step": .name(step), "answer": .name(answer)])
         }
         let quoted = beats.map { "\"\($0)\"" }.joined(separator: ",")
-        await op("explain", #"{"v":2,"op":"explain","opId":"d1","about":"how a read goes through a cache","title":"Read path","layout":"row","beats":["# + quoted + "]}")
+        let size = ProcessInfo.processInfo.environment["ORB_DRAW_DEMO_SIZE"].map { #","size":""# + $0 + #"""# } ?? ""
+        await op("explain", #"{"v":2,"op":"explain","opId":"d1","about":"how a read goes through a cache","title":"Read path","layout":"row","beats":["# + quoted + "]" + size + "}")
         await voice.send(.agentState(.speaking))
         for (k, word) in transcript.split(separator: " ").enumerated() {
             await voice.send(.orbWords(segment: "demo", chunk: (k == 0 ? "" : " ") + word))
