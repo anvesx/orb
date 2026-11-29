@@ -34,6 +34,8 @@ import Testing
         let first = plan().pieces[0]
         #expect(first.part == "c1/title" && first.brush == .paper && first.layer == .under)
         #expect(pieces(plan(), "c1/title").contains { $0.layer == .words })
+        // the paper hides what is under it: at 0.96 a dark page's text showed through (2026-11-29)
+        #expect(first.colour.alpha == 1)
     }
 
     @Test func partsComeInBeatOrder() {
