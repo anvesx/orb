@@ -126,10 +126,29 @@ def test_a_drawing_answers_at_once_with_its_id_and_a_failure_is_told_later():
         return out, local.calls[0][2]["opId"]
 
     out, op_id = run(go('{"started": true, "id": "x", "beats": 2}'))
-    assert json.loads(out.output) == {"drawing": True, "id": op_id} and out.reply_required is False and told == []
+    assert json.loads(out.output) == {"drawing": True, "id": op_id} and out.reply_required is True and told == []
     run(go('{"found": false, "why": "Nothing like it."}'))
     run(go('{"error": "Explanations need a model key in the agent service."}'))
     assert [t for t, _ in told] == ["explain", "explain"] and told[0][1]["why"] == "Nothing like it."
+
+
+def test_a_drawing_asks_for_words_unless_orb_is_already_speaking():
+    """A tool answer that wants no reply goes to Gemini as SILENT: a model that ended its turn on the call then never
+    speaks (2026-11-29: 24 s of silence after `explain`). So a drawing wants a reply unless orb is talking now."""
+    from types import SimpleNamespace as NS
+
+    async def go(state, name, **args):
+        tools = ScreenTools(Room(Local()), "s1", clock=NS(orb_state=state))
+        out = await tool(tools, name)(**args)
+        await tools.drain()
+        return out.reply_required
+
+    card = {"about": "tea", "title": "Tea", "beats": ["boil", "steep"]}
+    assert run(go("listening", "explain", **card)) is True
+    assert run(go("thinking", "explain", **card)) is True
+    assert run(go("speaking", "explain", **card)) is False
+    assert run(go("thinking", "mark", target="Tea", kind="text")) is True
+    assert run(go("thinking", "erase", id="last")) is False  # an edit needs no words
 
 
 def test_explain_asks_for_natural_speech_not_the_beats_word_for_word():
@@ -154,7 +173,8 @@ def test_drawings_reach_the_app_in_the_order_the_model_asked():
 
 def test_each_tool_is_placed_on_the_turn_clock():
     seen = []
-    clock = type("C", (), {"tool": lambda self, name, started, ms, ok: seen.append((name, ok))})()
+    clock = type("C", (), {"orb_state": "listening",
+                           "tool": lambda self, name, started, ms, ok: seen.append((name, ok))})()
     run(tool(ScreenTools(Room(Local(answer='{"app": "Preview"}')), "s1", clock=clock), "read_screen")())
     async def drawn(tools, call):
         await call

@@ -97,8 +97,12 @@ class ScreenTools:
         self._last_draw = task = asyncio.create_task(run())
         self._drawing.add(task)
         task.add_done_callback(self._drawing.discard)
-        answer = {"drawing": True, "id": op["opId"]} if op["op"] in ("mark", "explain") else {"sent": op["op"]}
-        return ToolResult(json.dumps(answer), reply_required=False)
+        drawing = op["op"] in ("mark", "explain")
+        answer = {"drawing": True, "id": op["opId"]} if drawing else {"sent": op["op"]}
+        # An answer that wants no reply reaches Gemini as SILENT; a model that ended its turn on the call then waits
+        # for good. While orb talks it goes on by itself, and a wanted reply would be a second one after it.
+        talking = self.clock is not None and self.clock.orb_state == "speaking"
+        return ToolResult(json.dumps(answer), reply_required=drawing and not talking)
 
     async def drain(self) -> None:
         """At hang-up: the drawings still on their way."""

@@ -55,9 +55,12 @@ That number includes the network.
 - **Blocking, per function:** read_screen and the persona note. Gemini needs their answer before it can speak.
   - The extended-thinking model accepts only non-blocking tools, so there every tool is non-blocking.
 - **Non-blocking:** mark, explain, revise, erase and undo. Gemini speaks while orb draws.
-  - **Each answers at once,** with `reply_required=False`, which is sent as `SILENT`. The answer is
-    `{"drawing": true, "id": <opId>}`. The worker can give the id up front because the app now uses the op's id for
-    cards too, as it already did for marks.
+  - **Each answers at once.** The answer is `{"drawing": true, "id": <opId>}`. The worker can give the id up front
+    because the app now uses the op's id for cards too, as it already did for marks.
+  - **mark and explain want a reply unless orb is speaking** (`reply_required`). A `SILENT` answer to a model that
+    ended its turn on the call left it quiet for good: 24 s and 18 s on 2026-11-29 with gemini-3.8-live. While orb
+    speaks the answer stays `SILENT`, since Gemini goes on by itself. revise, erase and undo stay `SILENT`.
+    `scripts/join_check.py --screen --expect-tool explain --max-silence 3` checks it in a real call.
   - **Why the tool must not wait for the app:** when Gemini's next words start a new generation, LiveKit interrupts
     the speech that runs the tool. It then waits for the running tool to finish (`generation.py`, "waiting for
     function call to finish before fully cancelling"). So a tool that waited on the RPC would hold Gemini's words back
