@@ -34,6 +34,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var bubble = true
     public var idleMinutes = 3.0
     public var doubleTapOption = true
+    /// Say a failure out loud with the Mac's voice, as well as show it (docs/design/failures.md).
+    public var speakFailures = true
 
     public init() {}
 
@@ -55,6 +57,7 @@ public struct Settings: Codable, Equatable, Sendable {
         bubble = try c.decodeIfPresent(Bool.self, forKey: .bubble) ?? d.bubble
         idleMinutes = try c.decodeIfPresent(Double.self, forKey: .idleMinutes) ?? d.idleMinutes
         doubleTapOption = try c.decodeIfPresent(Bool.self, forKey: .doubleTapOption) ?? d.doubleTapOption
+        speakFailures = try c.decodeIfPresent(Bool.self, forKey: .speakFailures) ?? d.speakFailures
     }
 
     enum OldKeys: String, CodingKey { case geminiModel, geminiVoice }

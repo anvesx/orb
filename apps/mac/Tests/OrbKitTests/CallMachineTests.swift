@@ -51,11 +51,6 @@ func run(_ events: [CallEvent], from start: CallState = CallState()) -> (CallSta
         #expect(ended.phase == .idle && ended.warning == nil && fx2 == [.disconnect])
     }
 
-    @Test func aWorkerThatNeverJoinsGivesAWarningThatGoesWhenItJoins() {
-        let live = run([.talkDown, .prepared(token), .joined, .agentJoinTimeout]).0
-        #expect(live.warning == CallMachine.agentJoinWarning)
-        #expect(run([.agentJoined], from: live).0.warning == nil)
-    }
 
     @Test func failuresAndDisconnectsEndTheCallWithTheReason() {
         #expect(run([.talkDown, .prepareFailed("no LiveKit")]).0 == { var s = CallState(); s.warning = "no LiveKit"; return s }())

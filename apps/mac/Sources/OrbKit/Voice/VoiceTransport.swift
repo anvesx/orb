@@ -16,6 +16,8 @@ public enum AgentState: String, Sendable {
 
 public enum VoiceEvent: Sendable {
     case agentJoined
+    /// The agent's participant left the room (its process ended, or crashed).
+    case agentLeft
     case agentState(AgentState)
     case youSpeaking(Bool)
     /// Your words: each update holds the whole text of the segment so far.

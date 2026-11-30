@@ -19,7 +19,14 @@ public struct CallState: Equatable, Sendable {
     public var agent: AgentState?
     public var agentJoined = false
     public var reconnecting = false
+    /// The agent was in the call and left; it has a moment to come back (LiveKit sends the job again after a crash).
+    public var agentGone = false
+    /// The person's turn ended and orb is thinking: the reply timer runs.
+    public var awaitingReply = false
     public var warning: String?
+    /// What went wrong, with what to say and do (docs/design/failures.md): kept on screen after a fatal one ends the
+    /// call, shown for a moment while a degraded one lets it go on.
+    public var failure: Failure?
 
     public init() {}
 }
@@ -33,6 +40,9 @@ public enum CallEvent: Equatable, Sendable {
     case reconnecting, reconnected
     case disconnected(String?)
     case idleTimeout, hangUp, newSession, micDenied
+    /// The worker's failure or status (bench channel), and the app's own watchdogs.
+    case failure(Failure), failureTimeout, failureDismissed, status(String)
+    case agentLeft, agentGoneTimeout, replyTimeout
 }
 
 /// Who ends the person's turn, told to the worker (voice-core.md): `hold` while the key is held (the release ends
@@ -47,10 +57,14 @@ public enum CallEffect: Equatable, Sendable {
     case startAgentJoinTimer, cancelAgentJoinTimer
     case restartIdleTimer
     case forgetSession
+    /// Say the failure with the Mac's own voice: the backend that failed can't speak.
+    case announce(Failure)
+    case startFailureTimer
+    case startAgentGoneTimer, cancelAgentGoneTimer
+    case startReplyTimer, cancelReplyTimer
 }
 
 public enum CallMachine {
-    public static let agentJoinWarning = "The voice agent did not join. Check that the voice worker runs (make dev-gemini)."
     public static let micWarning = "orb can't use the microphone. Allow it in System Settings › Privacy & Security › Microphone."
 
     public static func reduce(_ s: CallState, _ event: CallEvent) -> (CallState, [CallEffect]) {
@@ -98,13 +112,51 @@ public enum CallMachine {
 
         case (.live, .agentJoined):
             s.agentJoined = true
-            if s.warning == agentJoinWarning { s.warning = nil }
-            return (s, [.cancelAgentJoinTimer, .turn(s.handsFree ? .free : .hold)])
+            let turn = CallEffect.turn(s.handsFree ? .free : .hold)
+            guard s.agentGone else { return (s, [.cancelAgentJoinTimer, turn]) }
+            // back after it left: a fresh process that never heard the person's last words
+            s.agentGone = false
+            s.failure = .named("words_lost")
+            return (s, [.cancelAgentGoneTimer, turn, .announce(.named("words_lost")), .startFailureTimer])
         case (.live, .agentState(let a)):
             s.agent = a
-            return (s, a == .speaking || a == .thinking ? [.restartIdleTimer] : [])
+            var reply: [CallEffect] = []
+            if a == .thinking, !s.awaitingReply { s.awaitingReply = true; reply = [.startReplyTimer] }
+            if a != .thinking, s.awaitingReply { s.awaitingReply = false; reply = [.cancelReplyTimer] }
+            return (s, (a == .speaking || a == .thinking ? [.restartIdleTimer] : []) + reply)
         case (.live, .agentJoinTimeout):
-            if !s.agentJoined { s.warning = agentJoinWarning }
+            guard !s.agentJoined, !s.agentGone else { return (s, []) }
+            return fail(.named("no_agent"))
+        case (.live, .agentLeft):
+            guard s.agentJoined else { return (s, []) }
+            s.agentJoined = false
+            s.agentGone = true
+            s.agent = nil
+            let waiting = s.awaitingReply
+            s.awaitingReply = false
+            return (s, [.startAgentGoneTimer] + (waiting ? [.cancelReplyTimer] : []))
+        case (.live, .agentGoneTimeout):
+            guard s.agentGone else { return (s, []) }
+            return fail(.named("agent_left"))
+        case (.live, .replyTimeout):
+            guard s.agent == .thinking, s.awaitingReply else { return (s, []) }
+            s.agent = .listening  // given up waiting: a frozen "thinking" no longer holds the call open
+            s.awaitingReply = false
+            s.failure = .named("no_reply")
+            return (s, [.announce(.named("no_reply")), .startFailureTimer])
+        case (.live, .failure(let f)):
+            if f.fatal { return fail(f) }
+            s.failure = f  // the model says a degraded one itself (words_lost): shown only
+            return (s, [.startFailureTimer])
+        case (_, .failureDismissed):
+            s.failure = nil
+            return (s, [])
+        case (.live, .failureTimeout):
+            if s.failure?.fatal == false { s.failure = nil }
+            return (s, [])
+        case (.live, .status(let code)):
+            if code == "model_reconnecting" { s.reconnecting = true }
+            if code == "model_recovered" { s.reconnecting = false }
             return (s, [])
         case (.live, .youSpeaking):
             return (s, [.restartIdleTimer])
@@ -140,5 +192,12 @@ public enum CallMachine {
         var s = CallState()
         s.warning = warning
         return s
+    }
+
+    /// A fatal failure: the call ends, the failure stays on screen and is said.
+    static func fail(_ f: Failure) -> (CallState, [CallEffect]) {
+        var s = CallState()
+        s.failure = f
+        return (s, [.disconnect, .announce(f)])
     }
 }

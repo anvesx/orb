@@ -144,7 +144,7 @@ final class RoomObserver: RoomDelegate, Sendable {
     func room(_ room: Room, participantDidConnect participant: RemoteParticipant) { seen(participant) }
 
     func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
-        if participant.isAgent { events.yield(.agentState(.idle)) }
+        if participant.isAgent { events.yield(.agentLeft) }  // not "idle": the call can't hear any more
     }
 
     func room(_ room: Room, participant: Participant, didUpdateAttributes attributes: [String: String]) {

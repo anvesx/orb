@@ -19,17 +19,20 @@ public struct Notch: Equatable, Sendable {
 
     public enum Event: Sendable {
         case pointerEntered, pointerLeft, call(Bool), openSettings(NotchSection), closeSettings
+        /// A fresh failure to show (docs/design/failures.md): it opens the peek without the pointer.
+        case alert(Bool)
     }
 
     public var callOn = false
     public var pointerIn = false
+    public var alert = false
     public var section: NotchSection?
 
     public init() {}
 
     public var state: NotchState {
         if let section { return .settings(section) }
-        if pointerIn { return .peek }
+        if pointerIn || alert { return .peek }
         return callOn ? .live : .closed
     }
 
@@ -38,6 +41,7 @@ public struct Notch: Equatable, Sendable {
         case .pointerEntered: pointerIn = true
         case .pointerLeft: pointerIn = false
         case .call(let on): callOn = on
+        case .alert(let on): alert = on
         case .openSettings(let s): section = s
         case .closeSettings:
             section = nil

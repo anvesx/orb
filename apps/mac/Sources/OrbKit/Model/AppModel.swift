@@ -12,6 +12,12 @@ public final class AppModel {
     public struct Timing: Sendable {
         public var tail: Duration = .milliseconds(300)
         public var agentJoin: Duration = .seconds(15)
+        /// An agent that left may come back: LiveKit sends the job again after its process crashed (about 1 s).
+        public var agentGone: Duration = .seconds(6)
+        /// The longest "thinking" after the person's turn before orb says no answer came.
+        public var reply: Duration = .seconds(25)
+        /// How long a degraded failure stays on screen.
+        public var failureShown: Duration = .seconds(8)
         public init() {}
     }
 
@@ -70,10 +76,14 @@ public final class AppModel {
     /// The frame of the display each card is on: a card's layout stays inside it (CalmSpace.inner).
     @ObservationIgnored var cardDisplays: [String: CGRect] = [:]
     @ObservationIgnored var micChain: Task<Void, Never>?
+    /// Says a failure with the Mac's own voice (the app's FailureVoice); the backend that failed can't speak.
+    @ObservationIgnored let announce: @MainActor (Failure) -> Void
 
     public init(transport: VoiceTransport, screen: ScreenService? = nil, settings: Settings = .load(),
                 timing: Timing = Timing(), microphone: @escaping @Sendable () async -> Bool = AppModel.askMicrophone,
-                makeAPI: @escaping @Sendable (URL) -> AgentAPI = { AgentClient(base: $0) }) {
+                makeAPI: @escaping @Sendable (URL) -> AgentAPI = { AgentClient(base: $0) },
+                announce: @escaping @MainActor (Failure) -> Void = { _ in }) {
+        self.announce = announce
         self.transport = transport
         self.screen = screen
         self.settings = settings
@@ -85,6 +95,20 @@ public final class AppModel {
     var api: AgentAPI { makeAPI(settings.serviceBase) }
 
     // MARK: - Intents
+
+    /// A failure's "Try again": a new hands-free call.
+    public func retry() {
+        guard call.phase == .idle else { return }
+        send(.toggleHandsFree)
+    }
+
+    /// A failure's "Use Core": the voice core, then a new call.
+    public func useCore() {
+        settings.engine = .core
+        retry()
+    }
+
+    public func dismissFailure() { send(.failureDismissed) }
 
     public func talkDown() { send(.talkDown) }
     public func talkUp() { send(.talkUp) }
@@ -157,7 +181,8 @@ public final class AppModel {
         case .connect(let token):
             tasks["call"] = Task { await connect(token) }
         case .disconnect:
-            (["call", "tail", "join", "idle", "pacer", "gate"] + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
+            (["call", "tail", "join", "idle", "pacer", "gate", "gone", "reply", "failure"]
+             + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
             youSpeaking = false
             draw(.callEnded)
             pacer = PacerState()
@@ -186,6 +211,20 @@ public final class AppModel {
             after("idle", .seconds(settings.idleMinutes * 60)) { $0.send(.idleTimeout) }
         case .forgetSession:
             sessionID = nil
+        case .announce(let f):
+            Telemetry.voice.event("call.failure", ["code": .name(f.code), "severity": .name(f.severity.rawValue),
+                                                   "detail": .name(f.detail ?? "")])
+            if settings.speakFailures { announce(f) }
+        case .startFailureTimer:
+            after("failure", timing.failureShown) { $0.send(.failureTimeout) }
+        case .startAgentGoneTimer:
+            after("gone", timing.agentGone) { $0.send(.agentGoneTimeout) }
+        case .cancelAgentGoneTimer:
+            cancel("gone")
+        case .startReplyTimer:
+            after("reply", timing.reply) { $0.send(.replyTimeout) }
+        case .cancelReplyTimer:
+            cancel("reply")
         }
     }
 
@@ -602,6 +641,7 @@ public final class AppModel {
     func handle(_ event: VoiceEvent) {
         switch event {
         case .agentJoined: send(.agentJoined)
+        case .agentLeft: send(.agentLeft)
         case .agentState(let a):
             if a == .speaking, let stopped = youStoppedAt {
                 Telemetry.voice.event("turn.wait", ["ms": .int(Int(Date.now.timeIntervalSince(stopped) * 1000))])
@@ -654,6 +694,10 @@ public final class AppModel {
             }
         case "error", "stt_error":
             notice = e["error"]?.string
+        case "failure":
+            if let f = Failure(e) { send(.failure(f)) }
+        case "status":
+            if let code = e["code"]?.string { send(.status(code)) }
         case "agent_reply":
             notice = e["chars"]?.number == 0 ? "orb wrote no words for this turn. Say it again." : nil
         default: break

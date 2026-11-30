@@ -110,14 +110,19 @@ struct PeekView: View {
                     .shadow(color: mood.tint(accent).opacity(mood == .idle ? 0 : 0.5), radius: 8)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(stateLine(mood)).font(Tokens.Font.state)
-                        .foregroundStyle(mood == .idle || mood == .ready ? Tokens.Colour.ink : mood.tint(accent))
+                        .foregroundStyle(model.call.failure != nil ? Tokens.Colour.alert
+                                         : mood == .idle || mood == .ready ? Tokens.Colour.ink : mood.tint(accent))
                         .contentTransition(.opacity)
                     Text(subline).font(Tokens.Font.caption).foregroundStyle(Tokens.Colour.ink3).lineLimit(1)
                 }
                 Spacer()
                 IconButton(icon: "gearshape", label: "Settings") { actions.send(.openSettings(.general)) }
             }
-            words
+            if let failure = model.call.failure {
+                FailureCard(failure: failure, model: model, openSettings: { actions.send(.openSettings(.voice)) })
+            } else {
+                words
+            }
             HStack(spacing: Tokens.Space.s) {
                 SensesRow(model: model, allowScreen: actions.allowScreen)
                 Spacer(minLength: 0)
@@ -152,12 +157,44 @@ struct PeekView: View {
     }
 
     func stateLine(_ mood: Mood) -> String {
+        if let failure = model.call.failure { return failure.title }
         if model.call.reconnecting { return "Reconnecting…" }
         switch mood {
         case .idle: return "orb"
         case .listening: return model.youSpeaking ? "Hearing you…" : "Speak now"
         default: return mood.words
         }
+    }
+}
+
+/// What went wrong, in orb's words, and what you can do about it (docs/design/failures.md).
+struct FailureCard: View {
+    let failure: Failure
+    let model: AppModel
+    let openSettings: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Tokens.Space.m) {
+            Circle().fill(failure.fatal ? Tokens.Colour.alert : Tokens.Colour.ink2).frame(width: 8, height: 8)
+                .padding(.top, 6)
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                Text(failure.say).font(Tokens.Font.words).foregroundStyle(Tokens.Colour.ink).lineLimit(2)
+                HStack(spacing: Tokens.Space.s) {
+                    ForEach(failure.actions, id: \.self) { action in
+                        switch action {
+                        case .tryAgain: CapsuleButton(title: "Try again", icon: "arrow.clockwise", prominent: true) { model.retry() }
+                        case .useCore: CapsuleButton(title: "Use Core", icon: "waveform") { model.useCore() }
+                        case .openSettings: CapsuleButton(title: "Settings", icon: "gearshape") { openSettings() }
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            IconButton(icon: "xmark", label: "Dismiss") { model.dismissFailure() }
+        }
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(failure.title)
     }
 }
 

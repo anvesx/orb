@@ -17,6 +17,8 @@ final class NotchWindow {
     var geometry: NotchGeometry
     var timer: Timer?
     var enteredAt: Date?, leftAt: Date?
+    var alertFailure: Failure?, alertAt: Date?
+    static let alertShown: TimeInterval = 10
     var outsideClicks: Any?, keys: Any?
     var shrink: Task<Void, Never>?
 
@@ -68,6 +70,13 @@ final class NotchWindow {
         let callOn = model.call.phase != .idle
         if callOn != presence.notch.callOn { send(.call(callOn)) }
         let now = Date.now
+        // a fresh failure opens the peek for a while, so it is seen without the pointer (docs/design/failures.md)
+        if model.call.failure != alertFailure {
+            alertFailure = model.call.failure
+            alertAt = alertFailure == nil ? nil : now
+        }
+        let alert = alertAt.map { now.timeIntervalSince($0) < Self.alertShown } ?? false
+        if alert != presence.notch.alert { send(.alert(alert)) }
         if geometry.hotZone(for: presence.state).contains(NSEvent.mouseLocation) {
             leftAt = nil
             if !presence.notch.pointerIn {

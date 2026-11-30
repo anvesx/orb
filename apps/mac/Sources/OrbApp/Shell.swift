@@ -25,7 +25,8 @@ final class Shell {
         let screen = MacScreen(api: { AgentClient(base: Settings.load().serviceBase) },
                                excluded: { MainActor.assumeIsolated { panel.map { [$0.frame] } ?? [] } })
         let demo = CardDemo.wanted ? DemoVoice() : nil
-        model = demo.map { CardDemo.model(screen: screen, voice: $0) } ?? AppModel(transport: LiveKitTransport(), screen: screen)
+        model = demo.map { CardDemo.model(screen: screen, voice: $0) } ?? AppModel(transport: LiveKitTransport(), screen: screen,
+                                                                                         announce: { FailureVoice.shared.say($0) })
         notch = NotchWindow(model: model)
         panel = notch.panel
         notch.show(NotchActions(

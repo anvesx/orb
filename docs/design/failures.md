@@ -75,10 +75,25 @@ Proved with the `gemini_drop` fault (the socket cut without a goodbye, 1006): 4 
 repeat and went on (2026-11-30). Google accepted every resume in 8 drops, so the 1008 retry itself is covered by
 unit tests only.
 
-## 6. Still to do
-- **The app:**
-  - a failure card in the notch (visible, not on hover) with the actions;
-  - the `say` line spoken by the Mac's own voice, since a dead backend can't speak;
-  - watchdogs: no agent in 15 s, not listening in 10 s, no reply 25 s after a turn;
-  - the agent leaving waits about 5 s for LiveKit to send the job again, then `words_lost` or `agent_left`.
+## 6. The app
+- `Failure` (OrbKit/Call/Failure.swift) is the catalogue, checked against the contract by a test.
+- `CallMachine` takes the worker's `failure` and `status`:
+  - a fatal failure ends the call, stays on screen and is said (`announce`);
+  - a degraded one is shown for 8 s, and the model says it itself.
+- Its watchdogs, all in the pure machine:
+  - **no agent in 15 s:** the call ends with `no_agent`. It was only a warning, with the call up until the idle
+    timeout.
+  - **the agent leaves:** `agentLeft`, not "idle". It has 6 s to come back (LiveKit sends the job again after a
+    crash), then `words_lost` is said, else the call ends with `agent_left`.
+  - **thinking with no reply for 25 s:** `no_reply` is said, and the stuck "thinking" no longer holds the idle
+    timeout.
+- `FailureVoice` (OrbApp) plays a short sound and says the line with the Mac's voice (setting `speakFailures`, on).
+- The notch opens to the peek by itself for 10 s with a failure card: the line, the actions (Try again starts a
+  hands-free call, Use Core switches the engine and calls, Settings opens the voice settings) and ×.
+
+Checked in the real app on 2026-11-30, with the worker under `ORB_FAULT=model_error`: the notch opened with "Lost
+connection to Gemini", "I lost my connection to Gemini, so I've ended the call.", Try again and Use Core, and the
+Mac said the line.
+
+## 7. Still to do
 - **The token:** refuse it with `worker_down` when the worker's health page is not OK.
