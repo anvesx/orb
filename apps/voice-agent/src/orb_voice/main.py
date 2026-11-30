@@ -31,6 +31,7 @@ from livekit.plugins import silero
 from orb_core import gemini, telemetry
 from orb_core.rooms import session_for
 from orb_voice import cascade, failures, faults, gemini_live
+from orb_voice.file_tools import FileTools
 from orb_voice.brain import BrainLLM
 from orb_voice.providers import brain_for
 from orb_voice.providers.gemini_speech import Ears, mouth
@@ -429,8 +430,10 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
     live.update(session=session, clock=clock)
     watch(session, bench, sid, s, clock)
     screen = ScreenTools(ctx.room, sid, bench, s.log_text, clock) if cfg.get("gemini_screen") else None
+    # the file tools' relay never logs payloads: they hold paths (docs/design/file-reading.md section 8)
+    files = FileTools(ScreenTools(ctx.room, sid, bench, False, clock)) if cfg.get("files") else None
     tools = (gemini_live.provider_tools(cfg) + ([turns.tool()] if turns.personas else [])
-             + (screen.tools() if screen else []))
+             + (screen.tools() if screen else []) + (files.tools() if files else []))
     drains.append(turns.drain)
     if screen:
         drains.append(screen.drain)

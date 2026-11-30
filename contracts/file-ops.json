@@ -1,0 +1,46 @@
+{
+  "$comment": "The file tools (docs/design/file-reading.md): the worker sends one op per RPC on `method` to the person's app, which answers one JSON object. Read-only. An answer with `error` is a sentence the model can say; `code` names it.",
+  "method": "orb.files",
+  "version": 1,
+  "limits": {
+    "answer_bytes": 12000,
+    "page_lines": 400,
+    "line_chars": 2000,
+    "file_bytes": 20000000,
+    "list_entries": 200,
+    "list_depth": 3,
+    "find_matches": 30,
+    "pages_per_call": 40
+  },
+  "ops": {
+    "read": {"path": "string", "from_line": "int?", "lines": "int?"},
+    "list": {"path": "string", "depth": "int?"},
+    "find": {"query": "string", "under": "string?", "by": "name|content"}
+  },
+  "errors": {
+    "private": "That's private: orb never reads it.",
+    "outside": "That's outside the folders orb may read.",
+    "missing": "There's no file or folder at that path.",
+    "not_text": "That file isn't text, so orb can't read it.",
+    "too_big": "That file is too big for orb to read.",
+    "is_folder": "That's a folder: list it instead.",
+    "not_folder": "That's a file, not a folder: read it instead.",
+    "no_permission": "macOS hasn't let orb read that folder yet. You can allow it in System Settings, Privacy & Security, Files and Folders.",
+    "budget": "orb has read a lot in this call. Start a new call to read more.",
+    "off": "The person turned off file reading in orb.",
+    "bad_request": "orb's app did not understand that file request."
+  },
+  "examples": [
+    {"request": {"v": 1, "op": "read", "path": "~/Desktop/notes.md", "from_line": 1, "lines": 200},
+     "answer": {"path": "/Users/me/Desktop/notes.md", "from_line": 1, "to_line": 2, "total_lines": 2,
+                "text": "1| # Notes\n2| Call the bank."}},
+    {"request": {"v": 1, "op": "list", "path": "~/Desktop", "depth": 1},
+     "answer": {"path": "/Users/me/Desktop", "entries": [{"path": "/Users/me/Desktop/notes.md", "kind": "file", "bytes": 24,
+                "modified": "2026-11-30T10:00:00Z"}], "more": 0}},
+    {"request": {"v": 1, "op": "find", "query": "screen_tools", "by": "name"},
+     "answer": {"query": "screen_tools", "matches": [{"path": "/Users/me/orb/screen_tools.py", "kind": "file", "bytes": 9000,
+                "modified": "2026-11-30T10:00:00Z"}], "cut": false}},
+    {"request": {"v": 1, "op": "read", "path": "~/.ssh/id_rsa"},
+     "answer": {"error": "That's private: orb never reads it.", "code": "private"}}
+  ]
+}

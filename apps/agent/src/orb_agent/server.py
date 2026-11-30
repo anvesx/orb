@@ -66,6 +66,7 @@ class SessionConfig(BaseModel):
     gemini_search: bool | None = None
     gemini_screen: bool | None = None  # docs/design/mac-screen.md: the app shares the screen
     brain: str | None = Field(default=None, max_length=48)  # docs/design/voice-core.md: the voice core's brain
+    files: bool | None = None  # docs/design/file-reading.md: the app answers the file tools
 
 
 class SourceIn(BaseModel):

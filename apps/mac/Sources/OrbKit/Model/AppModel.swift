@@ -39,6 +39,9 @@ public final class AppModel {
     public private(set) var canSketch: Bool?
     /// "Preview · pricing.pdf": what orb last read on the screen in this call.
     public private(set) var seeing: String?
+    /// "notes.md": the file orb last read in this call (docs/design/file-reading.md); the inspector's events list them all.
+    public private(set) var reading: String?
+    @ObservationIgnored var fileOps: FileOps?
     /// Whether orb may capture the screen (nil: not asked yet).
     public private(set) var screenAllowed: Bool?
     /// Whether the call's screen track is on.
@@ -173,6 +176,7 @@ public final class AppModel {
             captions = Captions()
             turnLog = TurnLog()
             seeing = nil
+            reading = nil
             canSketch = nil
             tasks["prepare"] = Task { await prepare() }
             tasks["capabilities"] = Task { [api] in canSketch = (try? await api.capabilities()).map { $0.sketch != nil } }
@@ -305,6 +309,7 @@ public final class AppModel {
         }
         guard !Task.isCancelled else { return }
         send(.joined)
+        await serveFiles()
         await shareScreen()
         for await event in stream { handle(event) }
         send(.disconnected(nil))
@@ -323,6 +328,28 @@ public final class AppModel {
         sharing = true
         await screen.feed(sink)
         trace.debug("screen shared")
+    }
+
+    /// The file tools are answered in every call (a call with them off says so), with a new page budget each call.
+    func serveFiles() async {
+        let s = settings
+        fileOps = s.files ? FileOps(access: FileAccess(roots: s.fileRoots, deny: s.filePrivate), pageBudget: s.filePages) : nil
+        await transport.serve(FileOps.method) { [weak self] payload in await self?.answerFiles(payload) ?? "{}" }
+    }
+
+    func answerFiles(_ payload: String) async -> String {
+        guard settings.files, let ops = fileOps else { return FileOps.refusal(.off) }
+        let t0 = Date.now
+        let (answer, done) = await ops.answer(payload)
+        if let done {
+            if done.ok, done.op == "read" { reading = URL(fileURLWithPath: done.path).lastPathComponent }
+            log("\(done.op) \(done.ok ? "" : "refused ")\(done.path)")
+        }
+        // the path stays on this Mac: the inspector's events and the local log, never telemetry's attributes
+        Telemetry.voice.event("files.op", ["op": .name(done?.op ?? "bad"), "ok": .name("\(done?.ok ?? false)"),
+                                           "bytes": .int(answer.utf8.count),
+                                           "ms": .int(Int(Date.now.timeIntervalSince(t0) * 1000))])
+        return answer
     }
 
     func answerRead() async -> String {

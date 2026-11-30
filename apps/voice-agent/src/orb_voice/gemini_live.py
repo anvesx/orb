@@ -19,6 +19,7 @@ from livekit.plugins import google
 from livekit.plugins.google.realtime import realtime_api
 
 from orb_core import gemini
+from orb_voice import file_tools
 from orb_voice.screen_tools import READ_TOOL
 
 log = logging.getLogger("orb.voice")
@@ -28,7 +29,7 @@ log = logging.getLogger("orb.voice")
 CAPTION_LANGUAGES = ["en-IN", "hi-IN", "gu-IN"]
 # The tools whose answer Gemini needs before it can speak (docs/design/voice-latency.md, LAT-2). Every other tool runs
 # while Gemini talks. The extended-thinking model takes no blocking tool, so there all of them run that way.
-WAITS_FOR = frozenset({gemini.PERSONA_TOOL, READ_TOOL})
+WAITS_FOR = frozenset({gemini.PERSONA_TOOL, READ_TOOL}) | file_tools.NAMES
 
 
 async def fetch_instructions(http: httpx.AsyncClient, agent_url: str, sid: str) -> str:
