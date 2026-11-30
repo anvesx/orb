@@ -38,16 +38,17 @@ public enum DiagramLayout {
     /// The first arrangement, in order of preference (the template asked for, the orientation of the room, fewest
     /// wraps, a line of at least three), that stays legible in `bounds`, else the one that fits largest; a short row
     /// or column stays one line and the card grows; scaled between `smallest` and `largest` and centred in `bounds`.
+    /// With `fill` (a big card's paper, which stays) a row or column turns to the room and the largest fit wins.
     public static func place(_ spec: DiagramSpec, measure: Measure, in bounds: CGRect,
-                             largest: CGFloat = DiagramLayout.largest) -> Placed {
-        let options = arrangements(spec, bounds)
+                             largest: CGFloat = DiagramLayout.largest, fill: Bool = false) -> Placed {
+        let options = arrangements(spec, bounds, fill: fill)
         let aspect = bounds.width / max(bounds.height, 1)
         func fit(_ size: CGSize) -> CGFloat {
             min(largest, bounds.width / max(size.width, 1), bounds.height / max(size.height, 1))
         }
         let fits = options.map { fit(draft(spec, $0, scale: 1, aspect: aspect, measure).size) }
         let best = fits.indices.max { fits[$0] < fits[$1] } ?? 0
-        let pick = options.indices.first { fits[$0] >= smallest } ?? best
+        let pick = fill ? best : options.indices.first { fits[$0] >= smallest } ?? best
         var scale = min(max(fits[pick], smallest), largest)
         var sketch = draft(spec, options[pick], scale: scale, aspect: aspect, measure)
         let again = fit(sketch.size)
@@ -65,14 +66,15 @@ public enum DiagramLayout {
         return placed
     }
 
-    static func arrangements(_ spec: DiagramSpec, _ bounds: CGRect) -> [Arrangement] {
+    static func arrangements(_ spec: DiagramSpec, _ bounds: CGRect, fill: Bool = false) -> [Arrangement] {
         let n = spec.nodes.count
         let wide = bounds.width >= bounds.height
         let counts = (1...min(n, 4)).filter { $0 == 1 || (n + $0 - 1) / $0 >= 3 }
         switch spec.layout {
         case .row, .column:
-            let across = spec.layout == .row ? wide : false
-            if n <= 5 { return [.lines(across: across, count: 1)] }
+            let across = fill || spec.layout == .row ? wide : false
+            if n <= 5 { return fill ? [.lines(across: across, count: 1), .lines(across: !across, count: 1)]
+                                    : [.lines(across: across, count: 1)] }
             return counts.map { .lines(across: across, count: $0) } + counts.map { .lines(across: !across, count: $0) }
         case .grid:
             let c = Int(Double(n).squareRoot().rounded(.up))
@@ -166,24 +168,26 @@ public enum DiagramLayout {
 
     /// A card on `paper`: the title at the top left, the diagram under it, the paper shrunk or grown around both and
     /// kept centred where it was put (section 7.4), but inside `within` (the room a card may use on its display): a
-    /// card at an edge that grew went off the screen. `largest` lets a big card draw its diagram big.
+    /// card at an edge that grew went off the screen. `largest` lets a big card draw its diagram big; `keep` keeps
+    /// its paper (a large or full card is what the person asked to see), the diagram filling the room under the title.
     public static func card(title: String, spec: DiagramSpec, measure: Measure, paper: CGRect, within: CGRect? = nil,
-                            largest: CGFloat = DiagramLayout.largest) -> CardLayout {
+                            largest: CGFloat = DiagramLayout.largest, keep: Bool = false) -> CardLayout {
         let inner = paper.insetBy(dx: paperPadding, dy: paperPadding)
         let titleSize = measure(title, Lettering.title, inner.width)
         let band = titleSize.height + titleGap
         let room = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: max(inner.height - band, 40))
-        let placed = place(spec, measure: measure, in: room, largest: largest)
+        let placed = place(spec, measure: measure, in: room, largest: largest, fill: keep)
         let content = placed.frame
-        let width = max(content.width, titleSize.width) + 2 * paperPadding
-        let height = content.height + band + 2 * paperPadding
+        var width = max(content.width, titleSize.width) + 2 * paperPadding
+        var height = content.height + band + 2 * paperPadding
+        if keep { (width, height) = (max(width, paper.width), max(height, paper.height)) }
         var final = CGRect(x: paper.midX - width / 2, y: paper.midY - height / 2, width: width, height: height)
         if let within {
             final.origin.x = width >= within.width ? within.minX : min(max(final.minX, within.minX), within.maxX - width)
             final.origin.y = height >= within.height ? within.maxY - height : min(max(final.minY, within.minY), within.maxY - height)
         }
         let below = CGRect(x: final.minX + paperPadding, y: final.minY + paperPadding,
-                           width: width - 2 * paperPadding, height: content.height)
+                           width: width - 2 * paperPadding, height: height - band - 2 * paperPadding)
         var diagram = placed.translated(by: CGPoint(x: below.midX - content.midX, y: below.midY - content.midY))
         diagram.bounds = below
         return CardLayout(paper: final, title: self.title(title, on: final, measure: measure), diagram: diagram)
@@ -204,7 +208,7 @@ extension Card {
     public func layout(on paper: CGRect, within: CGRect? = nil,
                        measure: DiagramLayout.Measure = { Text.measure($0, $1, maxWidth: $2) }) -> CardLayout? {
         spec.map { DiagramLayout.card(title: title, spec: $0, measure: measure, paper: paper, within: within,
-                                      largest: size.largest) }
+                                      largest: size.largest, keep: size != .normal) }
     }
 }
 

@@ -5,7 +5,7 @@ import OrbKit
 /// a fixed diagram arrives after a writer-like pause, its three beats draw in step with a scripted transcript, then a
 /// mark finds a node on the card, the card is revised, the revision undone and everything erased. The model, canvas,
 /// pacer and renderer are the real ones; only the voice and the agent service are stand-ins. `ORB_DRAW_DEMO_SIZE`
-/// (large, full) asks for a bigger card; `ORB_DRAW_DEMO_MARK` makes the mark a text one on that word of the real screen.
+/// (large, full) asks for a bigger card, `ORB_DRAW_DEMO_LAYOUT` (column, …) another template; `ORB_DRAW_DEMO_MARK` makes the mark a text one on that word of the real screen.
 @MainActor
 enum CardDemo {
     static var wanted: Bool { ProcessInfo.processInfo.environment["ORB_DRAW_DEMO"] == "card" }
@@ -15,8 +15,11 @@ enum CardDemo {
         + "hits straight away. Only when it has nothing, misses go to the database, which is slower but always right."
     nonisolated static let writerPause: Duration = .milliseconds(1200)
 
+    nonisolated static let layout = ProcessInfo.processInfo.environment["ORB_DRAW_DEMO_LAYOUT"]
+        .flatMap(DiagramSpec.Layout.init(rawValue:)) ?? .row
+
     nonisolated static let spec = DiagramSpec(
-        layout: .row,
+        layout: layout,
         nodes: [.init(id: "req", label: "Request", shape: .pill),
                 .init(id: "cache", label: "Cache", tone: .accent, detail: "hit: answer now"),
                 .init(id: "db", label: "Database", shape: .drum)],
@@ -24,7 +27,7 @@ enum CardDemo {
         beats: [.init(reveals: ["req"]), .init(reveals: ["cache", "req>cache"]), .init(reveals: ["db", "cache>db"])])
 
     nonisolated static let revised = DiagramSpec(
-        layout: .row,
+        layout: layout,
         nodes: [.init(id: "req", label: "Request", shape: .pill), .init(id: "cdn", label: "CDN", tone: .good),
                 .init(id: "cache", label: "Cache", tone: .accent, detail: "hit: answer now"),
                 .init(id: "db", label: "Database", shape: .drum)],

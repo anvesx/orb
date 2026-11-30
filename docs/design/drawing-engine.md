@@ -340,6 +340,9 @@ the paper. The app samples (`ScreenFrame.luma(ring:)`); OrbKit decides.
   the ink, the beat timing and a mark on one of its nodes, uses the same anchor and room, so they agree.
 - `explain`'s `size`: `normal` (above), `large` (two thirds of the inner screen; the diagram may scale to 1.6) or
   `full` (all of it; up to 2.2), for when the person asks for a big or full-screen diagram.
+  A large or full card keeps its paper (`keep`): it does not shrink to hug its diagram, and a row or column turns to
+  the room's shape, the arrangement that draws largest winning (`fill`). 2026-11-30: a full card showed the whole
+  screen while the diagram was written, then shrank to a 432 pt column of four steps.
 
 ### 7.2 Templates
 `DiagramLayout.place(spec, measure, bounds) -> Placed` (pure). Node size = measured label (max width 160 pt, two lines)
