@@ -111,6 +111,20 @@ import Testing
         #expect(f.position(at: 10.5, pointer: .zero) == CGPoint(x: 400, y: 0) && f.landed(at: 10.5))
     }
 
+    /// The companion hangs `Flight.hang` under the point it stands at. Under text at the screen's bottom there is no
+    /// room, and it was pushed up onto the very words it pointed at (2026-11-30, a mark on a terminal's last line).
+    @Test func theCompanionStandsUnderWhatItShowsOrAboveWhenThereIsNoRoom() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let size = CGSize(width: 120, height: 40)
+        let middle = CGRect(x: 300, y: 500, width: 200, height: 16)
+        #expect(Flight.stand(on: middle, circle: false, screen: screen, size: size) == CGPoint(x: 300, y: 500))
+        #expect(Flight.stand(on: middle, circle: true, screen: screen, size: size) == CGPoint(x: 400, y: 500))
+        let bottom = CGRect(x: 20, y: 8, width: 200, height: 16)
+        let stand = Flight.stand(on: bottom, circle: false, screen: screen, size: size)
+        let hung = CGRect(x: stand.x, y: stand.y - Flight.hang - size.height, width: size.width, height: size.height)
+        #expect(hung.minY >= bottom.maxY && !hung.intersects(bottom))  // above the words, not on them
+    }
+
     @Test func aFlightBackEndsWhereThePointerIsNow() {
         let back = Flight(to: nil, from: CGPoint(x: 400, y: 0), start: 0, duration: 0.35)
         #expect(back.position(at: 1, pointer: CGPoint(x: 9, y: 9)) == CGPoint(x: 9, y: 9))

@@ -5,7 +5,7 @@ import OrbKit
 /// a fixed diagram arrives after a writer-like pause, its three beats draw in step with a scripted transcript, then a
 /// mark finds a node on the card, the card is revised, the revision undone and everything erased. The model, canvas,
 /// pacer and renderer are the real ones; only the voice and the agent service are stand-ins. `ORB_DRAW_DEMO_SIZE`
-/// (large, full) asks for a bigger card.
+/// (large, full) asks for a bigger card; `ORB_DRAW_DEMO_MARK` makes the mark a text one on that word of the real screen.
 @MainActor
 enum CardDemo {
     static var wanted: Bool { ProcessInfo.processInfo.environment["ORB_DRAW_DEMO"] == "card" }
@@ -59,7 +59,11 @@ enum CardDemo {
         }
         await voice.send(.agentState(.listening))
         try? await Task.sleep(for: .seconds(4))
-        await op("mark", #"{"v":2,"op":"mark","opId":"d2","target":"the cache","kind":"visual","style":"circle","note":"hits"}"#)
+        if let word = ProcessInfo.processInfo.environment["ORB_DRAW_DEMO_MARK"] {  // a text on the real screen, by OCR
+            await op("mark", #"{"v":2,"op":"mark","opId":"d2","target":""# + word + #"","kind":"text","style":"box","note":"here"}"#)
+        } else {
+            await op("mark", #"{"v":2,"op":"mark","opId":"d2","target":"the cache","kind":"visual","style":"circle","note":"hits"}"#)
+        }
         try? await Task.sleep(for: .seconds(3))
         await op("erase", #"{"v":2,"op":"erase","opId":"d3","id":"last"}"#)
         await op("revise", #"{"v":2,"op":"revise","opId":"d4","id":"c1","change":"put a CDN before the cache"}"#)

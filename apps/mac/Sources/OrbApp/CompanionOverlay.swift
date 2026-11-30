@@ -43,7 +43,7 @@ final class CompanionOverlay {
         let canvas = model.canvas
         if canvas.focus?.id != focus {
             focus = canvas.focus?.id
-            flight = Flight(to: canvas.focus.map(Self.stand), from: last, start: CACurrentMediaTime(),
+            flight = Flight(to: canvas.focus.map(stand), from: last, start: CACurrentMediaTime(),
                             duration: canvas.focus == nil ? 0.35 : 0.5)
         }
         let reveals = model.reveals
@@ -51,10 +51,15 @@ final class CompanionOverlay {
         overlays.forEach { $0.renderer.render(canvas.annotations, reveals: reveals, appearAfter: flight.duration * 0.7) }
     }
 
-    /// Where the companion stands for an annotation: under the start of a passage, under the middle of a loop.
-    static func stand(_ a: Annotation) -> CGPoint {
+    /// Where the companion stands for an annotation (Flight.stand), on the screen it is on.
+    func stand(_ a: Annotation) -> CGPoint {
         let b = a.anchor.bounds
-        return a.kind == .mark(.circle) ? CGPoint(x: b.midX, y: b.minY) : CGPoint(x: b.minX, y: b.minY)
+        let overlay = overlays.first { $0.screen.frame.contains(CGPoint(x: b.midX, y: b.midY)) } ?? overlays.first
+        let size = overlay?.companion.intrinsicContentSize ?? CGSize(width: 120, height: 40)
+        let at = Flight.stand(on: b, circle: a.kind == .mark(.circle), screen: overlay?.screen.frame ?? .infinite, size: size)
+        Telemetry.draw.event("draw.stand", ["id": .name(a.id), "x": .int(Int(at.x)), "y": .int(Int(at.y)),
+                                            "target_y": .int(Int(b.minY)), "w": .int(Int(size.width)), "h": .int(Int(size.height))])
+        return at
     }
 
     /// Where the companion stands now, in global points: the pointer, or on its way to or from what orb shows.
@@ -118,7 +123,7 @@ final class ScreenOverlay: NSObject {
         let size = companion.intrinsicContentSize
         var x = mouse.x - screen.frame.minX + 14
         if x + size.width > screen.frame.width { x = mouse.x - screen.frame.minX - 14 - size.width }  // near the right edge
-        let y = max(mouse.y - screen.frame.minY - 16 - size.height, 0)
+        let y = max(mouse.y - screen.frame.minY - Flight.hang - size.height, 0)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         companion.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
