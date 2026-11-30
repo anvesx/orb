@@ -144,6 +144,10 @@ public enum CallMachine {
             s.awaitingReply = false
             s.failure = .named("no_reply")
             return (s, [.announce(.named("no_reply")), .startFailureTimer])
+        case (.preparing, .failure(let f)), (.connecting, .failure(let f)):  // the call could not start
+            var ended = CallState()
+            ended.failure = f
+            return (ended, s.phase == .connecting ? [.disconnect, .announce(f)] : [.announce(f)])
         case (.live, .failure(let f)):
             if f.fatal { return fail(f) }
             s.failure = f  // the model says a degraded one itself (words_lost): shown only

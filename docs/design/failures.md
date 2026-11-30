@@ -95,5 +95,19 @@ Checked in the real app on 2026-11-30, with the worker under `ORB_FAULT=model_er
 connection to Gemini", "I lost my connection to Gemini, so I've ended the call.", Try again and Use Core, and the
 Mac said the line.
 
-## 7. Still to do
-- **The token:** refuse it with `worker_down` when the worker's health page is not OK.
+## 7. Before the call
+- The agent service asks the voice worker's health page (`worker_ready`), not only its port: a worker that lost
+  LiveKit keeps its port and answers 503. The status says `worker: false`, and the token is refused at once with
+  `{"error": ..., "code": "worker_down"}` instead of a call that waits 15 s for no agent.
+- The app maps its checks to failures with the same card:
+  - the worker not ready, or LiveKit on this Mac down: `worker_down`;
+  - LiveKit Cloud unreachable: `network_lost`;
+  - no key: `key_missing`;
+  - a service that does not answer: `service_down`;
+  - a refused token: its `code`.
+- `scripts/dev.sh` starts the worker again when it exits (`keep`: 2 s, doubling to 30 s). Checked: the worker killed,
+  back in 4 s, the next call answered; stopping the stack leaves no worker behind.
+
+## 8. Still to do
+- An upgrade of LiveKit's native library (rtc 1.1.21, a segfault seen once in about 30 calls; known on macOS arm64,
+  livekit/rust-sdks #1465): the env is shared with another checkout, so it waits for a decision.

@@ -92,6 +92,22 @@ wait_tunnel() { # url seconds
 
 is_local() { [[ "$1" =~ ^wss?://(127\.0\.0\.1|localhost|\[::1\])([:/]|$) ]]; }
 
+keep() { # name command... : the command, started again when it exits, 2 s later and doubling to 30 s (reset after a minute up). The
+  # voice worker: a crash or a lost LiveKit must not leave orb without a voice until someone restarts the stack.
+  local name=$1 delay=2 child t0 code
+  shift
+  trap 'kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; exit 0' TERM INT
+  while true; do
+    t0=$SECONDS
+    "$@" & child=$!
+    wait "$child"; code=$?
+    (( SECONDS - t0 > 60 )) && delay=2
+    echo "$(date '+%F %T') the $name exited with $code; starting it again in ${delay}s" >&2
+    sleep "$delay"
+    delay=$(( delay < 30 ? delay * 2 : 30 ))
+  done
+}
+
 start() { # name port command...
   local name=$1 port=$2; shift 2
   if ! port_free "$port"; then
@@ -165,11 +181,11 @@ if (( VOICE )); then
   # credentials. Otherwise it reads LIVEKIT_API_KEY and LIVEKIT_API_SECRET from the environment or .env, and it
   # connects out from this computer (it needs no open port).
   if [[ "$LK_MODE" == dev ]]; then
-    start voice 8081 env LIVEKIT_URL="$LK_URL" LIVEKIT_API_KEY="${LIVEKIT_API_KEY:-devkey}" \
+    start voice 8081 keep "voice worker" env LIVEKIT_URL="$LK_URL" LIVEKIT_API_KEY="${LIVEKIT_API_KEY:-devkey}" \
       LIVEKIT_API_SECRET="${LIVEKIT_API_SECRET:-secret}" ORB_VOICE_PORT=8081 \
       "$PY" -m orb_voice dev --no-reload --log-level info
   else
-    start voice 8081 env LIVEKIT_URL="$LK_URL" ORB_VOICE_PORT=8081 "$PY" -m orb_voice dev --no-reload --log-level info
+    start voice 8081 keep "voice worker" env LIVEKIT_URL="$LK_URL" ORB_VOICE_PORT=8081 "$PY" -m orb_voice dev --no-reload --log-level info
   fi
   wait_for voice http://127.0.0.1:8081/ 60
 fi

@@ -22,7 +22,11 @@ final class FakeAPI: AgentAPI, @unchecked Sendable {
     func saveConfig(session: String, config: SessionConfig) async throws {
         if missing.contains(session) { throw AgentError(status: 404, message: "There is no session \(session).") }
     }
-    func token(session: String) async throws -> VoiceToken { VoiceToken(url: "wss://x", room: "orb-\(session)", identity: "u", token: "t") }
+    var tokenError: AgentError?
+    func token(session: String) async throws -> VoiceToken {
+        if let tokenError { throw tokenError }
+        return VoiceToken(url: "wss://x", room: "orb-\(session)", identity: "u", token: "t")
+    }
     func state(session: String, since version: Int?) async throws -> [String: JSONValue]? { nil }
     func ground(image: Data, query: String, strict: Bool) async throws -> [GroundBox] { [] }
     var abilities = Capabilities(locate: "google:l", sketch: "google:s")
@@ -126,12 +130,25 @@ func waitFor(_ ok: () -> Bool) async {
         #expect(api.created.count == 2)
     }
 
-    @Test func aBlockedVoiceSaysWhy() async {
+    @Test func aBlockedVoiceIsAFailureWithWhatToDo() async {
         api.status.worker = false
         let m = model()
         m.talkDown()
-        await waitFor { m.call.warning != nil }
-        #expect(m.call.phase == .idle && m.warning?.contains("voice worker is not running") == true)
+        await waitFor { m.call.failure != nil }
+        #expect(m.call.phase == .idle && m.call.failure?.code == "worker_down" && m.call.failure?.actions == [.tryAgain])
+    }
+
+    @Test func aServiceThatDoesNotAnswerOrRefusesTheCallIsAFailure() async {
+        api.tokenError = AgentError(status: 503, message: "The voice worker is not running.", code: "worker_down")
+        let m = model()
+        m.talkDown()
+        await waitFor { m.call.failure != nil }
+        #expect(m.call.failure?.code == "worker_down" && m.call.failure?.detail == "The voice worker is not running.")
+        api.tokenError = AgentError(status: 0, message: "The orb service does not answer.")
+        m.dismissFailure()
+        m.retry()
+        await waitFor { m.call.failure != nil }
+        #expect(m.call.failure?.code == "service_down" && m.serviceUp == false)
     }
 
     @Test func aCallSharesTheScreenAndAnswersTheScreenTools() async throws {

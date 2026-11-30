@@ -45,7 +45,7 @@ from orb_agent.providers import CAPABILITIES, JsonModel, pick
 from orb_agent.access import AccessMiddleware, check_key
 from orb_agent.bench import make_router
 from orb_agent.voices import GeminiVoices, Samples, router as voices_router
-from orb_agent.voice import VoiceChannel, VoiceConfig, listening, livekit_answers
+from orb_agent.voice import VoiceChannel, VoiceConfig, listening, livekit_answers, worker_ready
 
 log = logging.getLogger("orb.agent")
 STATIC = Path(__file__).parent / "static"
@@ -105,7 +105,7 @@ class ReplyIn(BaseModel):
 
 def create_app(store: SessionStore, voice: VoiceConfig | None = None, *, speech_url: str | None = None,
                self_url: str = "http://127.0.0.1:8100", share_key: str | None = None, probe=None,
-               worker_port: int | None = None, livekit_probe=None, gemini_available=None,
+               worker_port: int | None = None, livekit_probe=None, worker_probe=None, gemini_available=None,
                gemini_only: bool = False, vision: tuple[ground.Locate, ground.Confirm] | None = None,
                capabilities: dict[str, str | None] | None = None, sketcher: JsonModel | None = None,
                voices: Samples | None = None) -> FastAPI:
@@ -114,6 +114,7 @@ def create_app(store: SessionStore, voice: VoiceConfig | None = None, *, speech_
     app = FastAPI(title="orb agent", docs_url=None, redoc_url=None)
     app.add_middleware(AccessMiddleware, key=check_key(share_key))  # checked here: Starlette makes the middleware at the first request
     channel = VoiceChannel(voice, probe=probe, worker_port=worker_port, livekit_probe=livekit_probe,
+                           worker_probe=worker_probe,
                            gemini_available=gemini_available, gemini_only=gemini_only)
     if speech_url:
         app.include_router(make_router(speech_url, self_url))
@@ -280,6 +281,8 @@ def create_app(store: SessionStore, voice: VoiceConfig | None = None, *, speech_
 
     @app.exception_handler(HTTPException)
     async def http_error(request, exc):
+        if isinstance(exc.detail, dict):  # a failure of contracts/failures.json: its code, and the text
+            return JSONResponse({"error": exc.detail["message"], "code": exc.detail["code"]}, status_code=exc.status_code)
         return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
     return app
@@ -299,7 +302,8 @@ def build() -> FastAPI:
                       speech_url=os.environ.get("ORB_SPEECH_URL", "http://127.0.0.1:8200"),
                       self_url=f"http://127.0.0.1:{port}", share_key=os.environ.get("ORB_SHARE_KEY"),
                       probe=listening, worker_port=int(os.environ.get("ORB_VOICE_PORT", "8081")),
-                      livekit_probe=livekit_answers, gemini_only=os.environ.get("ORB_GEMINI_ONLY") == "1",
+                      livekit_probe=livekit_answers, worker_probe=worker_ready,
+                      gemini_only=os.environ.get("ORB_GEMINI_ONLY") == "1",
                       vision=ground.locator(models["locate"]),
                       capabilities={c: m.name if m else None for c, m in models.items()},
                       sketcher=models["sketch"], voices=Samples(GeminiVoices(), root / "data" / "voice-samples"))

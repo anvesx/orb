@@ -248,28 +248,34 @@ public final class AppModel {
         guard await microphone() else { return send(.micDenied) }
         do {
             let api = self.api
-            if let block = try await voiceBlock(api) { return send(.prepareFailed(block)) }
+            if let block = try await voiceBlock(api) { return send(.failure(block)) }
             let sid = try await session(api)
             let token = try await api.token(session: sid)
             try Task.checkCancellation()
             send(.prepared(token))
         } catch is CancellationError {
+        } catch let e as AgentError where e.status == 0 {
+            serviceUp = false
+            send(.failure(.named("service_down", detail: e.message)))
+        } catch let e as AgentError where e.code != nil {
+            send(.failure(.named(e.code!, detail: e.message)))
         } catch {
-            if (error as? AgentError)?.status == 0 { serviceUp = false }
             send(.prepareFailed(error.localizedDescription))
         }
     }
 
-    /// Why a call cannot start, as the web page says it, or nil.
-    func voiceBlock(_ api: AgentAPI) async throws -> String? {
+    /// Why a call cannot start (docs/design/failures.md), or nil.
+    func voiceBlock(_ api: AgentAPI) async throws -> Failure? {
         guard let status = try await api.voiceStatus() else {
-            return "Voice is off: the orb service has no LiveKit settings (LIVEKIT_URL and its keys)."
+            return .named("voice_failed", detail: "Voice is off: the orb service has no LiveKit settings (LIVEKIT_URL and its keys).")
         }
         serviceUp = true
-        if status.livekit == false { return "The voice server (LiveKit) is not running. Start it with make dev-gemini." }
-        if status.worker == false { return "The voice worker is not running. Start it with make dev-gemini." }
+        if status.livekit == false {  // LiveKit Cloud unreachable is the internet; a local server is orb's own
+            return .named(status.local ? "worker_down" : "network_lost", detail: "The voice server (LiveKit) does not answer.")
+        }
+        if status.worker == false { return .named("worker_down", detail: "The voice worker is not running. Start it with make dev-gemini.") }
         if (try? await api.gemini())?.available == false {
-            return "orb's voice needs GOOGLE_API_KEY in the orb repo's .env. Set it and restart make dev-gemini."
+            return .named("key_missing", detail: "orb's voice needs GOOGLE_API_KEY in the orb repo's .env.")
         }
         return nil
     }
