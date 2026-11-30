@@ -23,7 +23,10 @@ from orb_core import gemini
 
 log = logging.getLogger("orb.voice")
 
-NOTE_TIMEOUT = 8.0
+# Gemini waits for the note before it speaks, and the note comes from an outside reader in 1.3 to 6.3 s; past this
+# budget Gemini gets the newest note that is ready, and the late one steers the next turn (2026-11-29: a 6 s note
+# held every reply until the person spoke again, and Gemini then cancelled the call).
+NOTE_BUDGET = 1.2
 FALLBACK = "There is no note for this reply. Reply as a fair discussion partner, in one to three short sentences."
 
 
@@ -42,6 +45,7 @@ class GeminiTurns:
         self.log_text, self.personas = log_text, personas
         self.clock = None  # the call's TurnClock: the note is a tool on the turn's timeline
         self.turn = 0
+        self.ready: str | None = None  # the newest note that came back
         self._last: asyncio.Task | None = None
         self._reset()
 
@@ -51,6 +55,7 @@ class GeminiTurns:
         self.calls = 0
         self.note_s: float | None = None
         self.note_error: str | None = None
+        self.note_late = False
         self.queries: list[str] = []
         self.cancelled = False
         self.cancels = 0
@@ -88,7 +93,12 @@ class GeminiTurns:
             self.asked, self.cancelled = text, False
             self._note = self._then(self._post_note, text, again)
         try:
-            note = (await asyncio.wait_for(asyncio.shield(self._note), NOTE_TIMEOUT))["note"]
+            note = (await asyncio.wait_for(asyncio.shield(self._note), NOTE_BUDGET))["note"]
+        except TimeoutError:  # the read goes on, shielded: it reaches the ledger and steers the next turn
+            self.note_late = True
+            note = self.ready or FALLBACK
+            log.info("persona note late: Gemini replies with the last one", extra={"session": self.sid,
+                                                                                   "fallback": self.ready is None})
         except Exception as e:
             self.note_error = f"{type(e).__name__}: {e}"[:300]
             log.error("persona note failed: Gemini replies without one", extra={"session": self.sid, "error": self.note_error})
@@ -106,7 +116,7 @@ class GeminiTurns:
         if self.personas and heard and (note is None or self.cancelled):
             note = self._then(self._post_note, heard, note is not None)
         turn = {"turn": self.turn, "personas": self.personas, "called": self.calls > 0, "calls": self.calls,
-                "note_s": self.note_s, "note_error": self.note_error, "match": match(self.asked, heard),
+                "note_s": self.note_s, "note_error": self.note_error, "note_late": self.note_late, "match": match(self.asked, heard),
                 "searched": bool(self.queries), "searches": len(self.queries), "cancelled": self.cancels > 0,
                 "interrupted": interrupted, "reply_chars": len(text),
                 **({"asked": self.asked, "heard": heard, "queries": " | ".join(self.queries), "reply": text}
@@ -137,6 +147,7 @@ class GeminiTurns:
 
     async def _post_note(self, text: str, replace_last: bool = False) -> dict:
         d = (await self._post("notes", {"text": text, "replace_last": replace_last}))["decision"]
+        self.ready = d.get("note") or self.ready
         self.bench.send("agent_decision", persona=d.get("persona"), debt=d.get("debt"), stage=d.get("stage"))
         return d
 
@@ -150,8 +161,8 @@ class GeminiTurns:
                     turn["note_error"] = f"{type(e).__name__}: {e}"[:300]
                     log.error("persona note failed: the turn is recorded without one",
                               extra={"session": self.sid, "error": turn["note_error"]})
-            if turn["note_error"]:
-                d = {}  # Gemini replied with the fallback, not with this persona
+            if turn["note_error"] or turn["note_late"]:
+                d = {}  # Gemini replied with another note, not with this persona
             try:
                 check = (await self._post("replies", {"text": text, "interrupted": interrupted}))["check"]
             except Exception as e:

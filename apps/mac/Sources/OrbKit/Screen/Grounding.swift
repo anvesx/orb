@@ -131,11 +131,12 @@ public struct Grounding: Sendable {
 
 extension CanvasState {
     /// The node on a card whose label names `what` best (exact, then prefix), among the beats on the screen.
-    public func cardPart(_ what: String) -> Anchor? {
+    /// `within` is the room a card may use on its display (CalmSpace.inner), as when it was drawn.
+    public func cardPart(_ what: String, within: (Annotation) -> CGRect? = { _ in nil }) -> Anchor? {
         let query = ElementMatch.query(what)
         var best: (score: Double, anchor: Anchor)?
         for a in annotations {
-            guard let card = a.card, let layout = card.layout(on: a.anchor.bounds) else { continue }
+            guard let card = a.card, let layout = card.layout(on: a.anchor.bounds, within: within(a)) else { continue }
             let shown = Set(card.beats.prefix(card.revealed).flatMap(\.reveals))
             for node in layout.diagram.nodes where shown.contains(node.id) {
                 guard let score = ElementMatch.score(query, name: node.label.text), score >= 0.8,

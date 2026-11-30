@@ -12,6 +12,12 @@ public final class AppModel {
     public struct Timing: Sendable {
         public var tail: Duration = .milliseconds(300)
         public var agentJoin: Duration = .seconds(15)
+        /// An agent that left may come back: LiveKit sends the job again after its process crashed (about 1 s).
+        public var agentGone: Duration = .seconds(6)
+        /// The longest "thinking" after the person's turn before orb says no answer came.
+        public var reply: Duration = .seconds(25)
+        /// How long a degraded failure stays on screen.
+        public var failureShown: Duration = .seconds(8)
         public init() {}
     }
 
@@ -67,11 +73,17 @@ public final class AppModel {
     let timing: Timing
     let microphone: @Sendable () async -> Bool
     @ObservationIgnored var tasks: [String: Task<Void, Never>] = [:]
+    /// The frame of the display each card is on: a card's layout stays inside it (CalmSpace.inner).
+    @ObservationIgnored var cardDisplays: [String: CGRect] = [:]
     @ObservationIgnored var micChain: Task<Void, Never>?
+    /// Says a failure with the Mac's own voice (the app's FailureVoice); the backend that failed can't speak.
+    @ObservationIgnored let announce: @MainActor (Failure) -> Void
 
     public init(transport: VoiceTransport, screen: ScreenService? = nil, settings: Settings = .load(),
                 timing: Timing = Timing(), microphone: @escaping @Sendable () async -> Bool = AppModel.askMicrophone,
-                makeAPI: @escaping @Sendable (URL) -> AgentAPI = { AgentClient(base: $0) }) {
+                makeAPI: @escaping @Sendable (URL) -> AgentAPI = { AgentClient(base: $0) },
+                announce: @escaping @MainActor (Failure) -> Void = { _ in }) {
+        self.announce = announce
         self.transport = transport
         self.screen = screen
         self.settings = settings
@@ -83,6 +95,20 @@ public final class AppModel {
     var api: AgentAPI { makeAPI(settings.serviceBase) }
 
     // MARK: - Intents
+
+    /// A failure's "Try again": a new hands-free call.
+    public func retry() {
+        guard call.phase == .idle else { return }
+        send(.toggleHandsFree)
+    }
+
+    /// A failure's "Use Core": the voice core, then a new call.
+    public func useCore() {
+        settings.engine = .core
+        retry()
+    }
+
+    public func dismissFailure() { send(.failureDismissed) }
 
     public func talkDown() { send(.talkDown) }
     public func talkUp() { send(.talkUp) }
@@ -155,11 +181,13 @@ public final class AppModel {
         case .connect(let token):
             tasks["call"] = Task { await connect(token) }
         case .disconnect:
-            (["call", "tail", "join", "idle", "pacer", "gate"] + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
+            (["call", "tail", "join", "idle", "pacer", "gate", "gone", "reply", "failure"]
+             + tasks.keys.filter { $0.hasPrefix("sketch:") }).forEach(cancel)
             youSpeaking = false
             draw(.callEnded)
             pacer = PacerState()
             gate = WordGateState()
+            cardDisplays = [:]
             reveals = []
             sharing = false
             Task { [screen] in
@@ -183,6 +211,20 @@ public final class AppModel {
             after("idle", .seconds(settings.idleMinutes * 60)) { $0.send(.idleTimeout) }
         case .forgetSession:
             sessionID = nil
+        case .announce(let f):
+            Telemetry.voice.event("call.failure", ["code": .name(f.code), "severity": .name(f.severity.rawValue),
+                                                   "detail": .name(f.detail ?? "")])
+            if settings.speakFailures { announce(f) }
+        case .startFailureTimer:
+            after("failure", timing.failureShown) { $0.send(.failureTimeout) }
+        case .startAgentGoneTimer:
+            after("gone", timing.agentGone) { $0.send(.agentGoneTimeout) }
+        case .cancelAgentGoneTimer:
+            cancel("gone")
+        case .startReplyTimer:
+            after("reply", timing.reply) { $0.send(.replyTimeout) }
+        case .cancelReplyTimer:
+            cancel("reply")
         }
     }
 
@@ -206,28 +248,34 @@ public final class AppModel {
         guard await microphone() else { return send(.micDenied) }
         do {
             let api = self.api
-            if let block = try await voiceBlock(api) { return send(.prepareFailed(block)) }
+            if let block = try await voiceBlock(api) { return send(.failure(block)) }
             let sid = try await session(api)
             let token = try await api.token(session: sid)
             try Task.checkCancellation()
             send(.prepared(token))
         } catch is CancellationError {
+        } catch let e as AgentError where e.status == 0 {
+            serviceUp = false
+            send(.failure(.named("service_down", detail: e.message)))
+        } catch let e as AgentError where e.code != nil {
+            send(.failure(.named(e.code!, detail: e.message)))
         } catch {
-            if (error as? AgentError)?.status == 0 { serviceUp = false }
             send(.prepareFailed(error.localizedDescription))
         }
     }
 
-    /// Why a call cannot start, as the web page says it, or nil.
-    func voiceBlock(_ api: AgentAPI) async throws -> String? {
+    /// Why a call cannot start (docs/design/failures.md), or nil.
+    func voiceBlock(_ api: AgentAPI) async throws -> Failure? {
         guard let status = try await api.voiceStatus() else {
-            return "Voice is off: the orb service has no LiveKit settings (LIVEKIT_URL and its keys)."
+            return .named("voice_failed", detail: "Voice is off: the orb service has no LiveKit settings (LIVEKIT_URL and its keys).")
         }
         serviceUp = true
-        if status.livekit == false { return "The voice server (LiveKit) is not running. Start it with make dev-gemini." }
-        if status.worker == false { return "The voice worker is not running. Start it with make dev-gemini." }
+        if status.livekit == false {  // LiveKit Cloud unreachable is the internet; a local server is orb's own
+            return .named(status.local ? "worker_down" : "network_lost", detail: "The voice server (LiveKit) does not answer.")
+        }
+        if status.worker == false { return .named("worker_down", detail: "The voice worker is not running. Start it with make dev-gemini.") }
         if (try? await api.gemini())?.available == false {
-            return "orb's voice needs GOOGLE_API_KEY in the orb repo's .env. Set it and restart make dev-gemini."
+            return .named("key_missing", detail: "orb's voice needs GOOGLE_API_KEY in the orb repo's .env.")
         }
         return nil
     }
@@ -347,8 +395,9 @@ public final class AppModel {
         guard call.phase == .live else { return .failed("The call ended.") }
         let id = op.opId  // the worker's id, so its tool answers before the card exists (voice-latency.md LAT-2)
         let title = op.title.flatMap { $0.isEmpty ? nil : $0 } ?? about
-        draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues)),
-                             anchor: place(id, beats: cues.count, in: room)),
+        let size = op.size.flatMap(Card.Size.init(rawValue:)) ?? .normal
+        draw(.add(Annotation(id: id, kind: .card(.pending(title: title, about: about, cues: cues, size: size)),
+                             anchor: place(id, beats: cues.count, size: size, in: room)),
                   opID: op.opId, at: .now))
         write(id, on: screen) { jpeg, context in
             SketchRequest(image: jpeg, about: about, title: title, beats: cues, layout: op.layout ?? "auto", context: context)
@@ -356,17 +405,21 @@ public final class AppModel {
         return .explaining(id: id, beats: cues.count)
     }
 
+    /// The room card `a` may use: its display less the margins (CalmSpace.inner), as the renderer uses it.
+    func cardRoom(_ a: Annotation) -> CGRect? { cardDisplays[a.id].map(CalmSpace.inner) }
+
     /// The paper of card `id`: the calmest place on the display, near the newest mark.
-    func place(_ id: String, beats: Int, in room: ScreenRoom) -> Anchor {
+    func place(_ id: String, beats: Int, size: Card.Size = .normal, in room: ScreenRoom) -> Anchor {
         let marks = canvas.annotations.filter { $0.card == nil && $0.anchor.displayID == room.displayID }
         let topic = marks.last.map { CGPoint(x: $0.anchor.bounds.midX, y: $0.anchor.bounds.midY) }
         let (placed, ms) = Telemetry.draw.interval("card.place") {
-            CalmSpace.place(beats: beats, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
+            CalmSpace.place(beats: beats, size: size, in: room, marks: marks.flatMap(\.anchor.rects), topic: topic)
         }
+        cardDisplays[id] = room.grid.bounds
         let p = placed.paper.integral
         Telemetry.draw.event("draw.card.placed", [
             "id": .name(id), "display": .int(Int(room.displayID)), "rect": .name("\(Int(p.minX)),\(Int(p.minY)) \(Int(p.width))x\(Int(p.height))"),
-            "busyness": .number(Double(placed.busyness)), "scale": .number(Double(placed.scale)),
+            "size": .name(size.rawValue), "busyness": .number(Double(placed.busyness)), "scale": .number(Double(placed.scale)),
             "fallback": .name("\(placed.fallback)"), "ms": .number(ms),
         ])
         return .screen(displayID: room.displayID, rects: [placed.paper], frameID: room.frameID)
@@ -490,12 +543,17 @@ public final class AppModel {
             "model": .name(sketched.model), "nodes": .int(spec.nodes.count), "edges": .int(spec.edges.count),
             "repaired": .name("\(sketched.repaired || spec != sketched.spec)"), "revise": .name("\(revising)"),
         ])
-        let (layout, msLayout) = Telemetry.draw.interval("sketch.layout") { drawn.layout(on: annotation.anchor.bounds)! }
+        // the anchor stays: the renderer redraws a card whose anchor moves. Every layout of the card (the ink, these
+        // beats, a mark on its node) uses the same anchor and room, so they agree
+        let (layout, msLayout) = Telemetry.draw.interval("sketch.layout") {
+            drawn.layout(on: annotation.anchor.bounds, within: cardRoom(annotation))!
+        }
         Telemetry.draw.event("draw.layout", [
             "id": .name(id), "template": .name(layout.diagram.layout.rawValue), "asked": .name(spec.layout.rawValue),
             "scale": .number(Double(layout.diagram.scale)),
             "min_font": .number(Double(Lettering.label.size * layout.diagram.scale)), "ms": .number(msLayout),
             "problems": .int(layout.problems.count), "first_problem": .name(layout.problems.first.map { "\($0)" } ?? ""),
+            "paper": .name("\(Int(layout.paper.minX)),\(Int(layout.paper.minY)) \(Int(layout.paper.width))x\(Int(layout.paper.height))"),
         ])
         draw(.revise(id, spec: spec))
         if revising {
@@ -510,7 +568,7 @@ public final class AppModel {
 
     /// The node of a card on the screen, else wherever the screen's grounders find it.
     func ground(_ target: Target, on screen: ScreenService) async -> Grounded {
-        if let anchor = canvas.cardPart(target.what) { return .found(anchor: anchor, by: .card, matches: 1, confidence: nil) }
+        if let anchor = canvas.cardPart(target.what, within: cardRoom) { return .found(anchor: anchor, by: .card, matches: 1, confidence: nil) }
         return await screen.ground(target)
     }
 
@@ -588,6 +646,7 @@ public final class AppModel {
     func handle(_ event: VoiceEvent) {
         switch event {
         case .agentJoined: send(.agentJoined)
+        case .agentLeft: send(.agentLeft)
         case .agentState(let a):
             if a == .speaking, let stopped = youStoppedAt {
                 Telemetry.voice.event("turn.wait", ["ms": .int(Int(Date.now.timeIntervalSince(stopped) * 1000))])
@@ -640,6 +699,10 @@ public final class AppModel {
             }
         case "error", "stt_error":
             notice = e["error"]?.string
+        case "failure":
+            if let f = Failure(e) { send(.failure(f)) }
+        case "status":
+            if let code = e["code"]?.string { send(.status(code)) }
         case "agent_reply":
             notice = e["chars"]?.number == 0 ? "orb wrote no words for this turn. Say it again." : nil
         default: break

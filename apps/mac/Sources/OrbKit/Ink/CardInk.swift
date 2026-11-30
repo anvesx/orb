@@ -64,8 +64,7 @@ public enum CardInk {
         let part = "\(id)/title"
         var rng = Seeded(Seeds.of(id, "title"))
         let sheet = CGPath(roundedRect: rect, cornerWidth: paperRadius, cornerHeight: paperRadius, transform: nil)
-        var paper = palette.paper
-        paper.alpha = 0.96
+        let paper = palette.paper  // opaque: calm space chose what it hides, and a dark page's text showed through 0.96
         var rim = palette.ink
         rim.alpha = 0.14
         let edge = sheet.copy(strokingWithWidth: 1, lineCap: .round, lineJoin: .round, miterLimit: 4)

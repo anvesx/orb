@@ -542,3 +542,35 @@ def test_files_with_a_path_an_unknown_kind_or_too_much_text_are_refused(tmp_path
     assert post([{**FILES[0], "kind": "movie"}]).status_code == 422
     assert post([{**FILES[0], "text": "x" * 150_001}]).status_code == 422
     assert post([{**FILES[0], "text": "x" * 150_000}] * 4).status_code == 400
+
+
+def test_a_worker_that_is_not_ready_is_down_and_gets_no_call(tmp_path):
+    """A TCP probe said yes to a worker whose port was open but that could not serve (its LiveKit connection failed);
+    the call then waited 15 s for an agent that never came (2026-11-29). The worker's health page decides now, and
+    the token is refused at once with worker_down."""
+    dev = VoiceConfig("ws://127.0.0.1:7880", "devkey", "secret", dev=True)
+    ready = {"ok": False}
+
+    async def worker_probe(port):
+        return ready["ok"]
+
+    store = SessionStore({"discussion": DiscussionAgent(ScriptedReader([]), FakeLLM())})
+    c = local(create_app(store, dev, probe=probe_of({("127.0.0.1", 7880), ("127.0.0.1", 8081)}), worker_port=8081,
+                         worker_probe=worker_probe))
+    sid = c.post("/v1/sessions", json={"topic": "T"}).json()["id"]
+    assert c.get("/v1/voice/status").json()["worker"] is False  # the port is open, the worker is not ready
+    refused = c.post("/v1/voice/token", json={"session_id": sid})
+    assert refused.status_code == 503 and refused.json()["code"] == "worker_down"
+    assert "voice worker is not running" in refused.json()["error"]  # the text the app shows today
+    ready["ok"] = True
+    assert c.get("/v1/voice/status").json()["worker"] is True
+    assert c.post("/v1/voice/token", json={"session_id": sid}).status_code == 200
+
+
+def test_the_worker_is_ready_only_when_its_health_page_says_ok():
+    from orb_agent.voice import worker_ready
+
+    async def go():
+        return await worker_ready(1, timeout=0.2)  # nothing listens on port 1
+
+    assert asyncio.run(go()) is False

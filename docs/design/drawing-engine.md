@@ -330,10 +330,19 @@ the paper. The app samples (`ScreenFrame.luma(ring:)`); OrbKit decides.
   placement of the card's size on the tile grid costs mean busyness + 0.15 × (distance to `near` / screen diagonal);
   `avoid` (live marks, the companion, the pointer's 120 pt circle, the menu bar, the Dock) are forbidden. `near` is the
   focus annotation, else the pointer. If no placement under busyness 0.35 exists at scale 1, it tries scale 0.85 and
-  0.7, then takes the least busy anyway: the paper is opaque (0.96), so the card is always legible; calm space only
-  decides what it covers.
+  0.7, then takes the least busy anyway: the paper is opaque, so the card is always legible; calm space only
+  decides what it covers. (It was 0.96 until 2026-11-29; a dark page's text showed through.)
+- Placements stay 24 pt inside the display's edges and 40 pt under its top, for the menu bar (`CalmSpace.inner`).
 - The paper is placed with the title the moment `explain` arrives, at a size estimated from the beat count (3 beats:
   360 × 240 pt; each more beat + 60 pt on the long side), and grows or shrinks (0.3 s) when the spec is laid out.
+  It grows around its centre but never past `CalmSpace.inner`: a card at an edge that grew used to leave the screen.
+  The anchor stays where it was placed (the renderer redraws a card whose anchor moves); every layout of the card,
+  the ink, the beat timing and a mark on one of its nodes, uses the same anchor and room, so they agree.
+- `explain`'s `size`: `normal` (above), `large` (two thirds of the inner screen; the diagram may scale to 1.6) or
+  `full` (all of it; up to 2.2), for when the person asks for a big or full-screen diagram.
+  A large or full card keeps its paper (`keep`): it does not shrink to hug its diagram, and a row or column turns to
+  the room's shape, the arrangement that draws largest winning (`fill`). 2026-11-30: a full card showed the whole
+  screen while the diagram was written, then shrank to a 432 pt column of four steps.
 
 ### 7.2 Templates
 `DiagramLayout.place(spec, measure, bounds) -> Placed` (pure). Node size = measured label (max width 160 pt, two lines)

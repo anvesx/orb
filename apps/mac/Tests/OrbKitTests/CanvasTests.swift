@@ -246,10 +246,12 @@ struct FakeGrounder: Grounder {
     @Test func theSharedFixtureDecodesAndEncodesTheSame() throws {
         let data = try Data(contentsOf: Self.url)
         let contract = try JSONDecoder().decode(Contract.self, from: data)
-        #expect(contract.ops.map(\.op) == [.mark, .mark, .mark, .mark, .explain, .revise, .erase, .erase, .undo])
+        #expect(contract.ops.map(\.op) == [.mark, .mark, .mark, .mark, .explain, .explain, .revise, .erase, .erase, .undo])
         #expect(contract.ops[1].kind == .visual && contract.ops[1].style == .circle)
         #expect(contract.ops[3].style == .connect && contract.ops[3].to == "Total" && contract.ops[3].toKind == .text)
-        #expect(contract.ops[4].beats?.count == 3 && contract.ops[4].layout == "row" && contract.ops[5].id == "c1")
+        #expect(contract.ops[4].beats?.count == 3 && contract.ops[4].layout == "row" && contract.ops[4].size == nil)
+        #expect(contract.ops[5].size == "full" && Card.Size(rawValue: contract.ops[5].size!) == .full)
+        #expect(contract.ops[6].id == "c1")
         #expect(contract.answers[1] == .found(id: "a2", by: .sight, matches: 1, confidence: 0.9))
         #expect(contract.answers[3] == .explaining(id: "c1", beats: 3) && contract.answers[4] == .revising(id: "c1"))
         #expect(contract.answers[5] == .erased(2) && contract.answers[6] == .undone("erase m2"))
@@ -300,5 +302,25 @@ struct FakeGrounder: Grounder {
         #expect(ScreenMap.rect(box2d: [500, 250, 600, 500], display: display)?.integral == CGRect(x: -1440, y: 332, width: 480, height: 108))
         #expect(ScreenMap.rect(box2d: [1, 2], display: display) == nil)
         #expect(ScreenMap.rect(accessibility: CGRect(x: 10, y: 20, width: 30, height: 40), mainHeight: 982) == CGRect(x: 10, y: 922, width: 30, height: 40))
+    }
+}
+
+@Suite struct CardPartTests {
+    /// A mark on a card's node must land where the node is drawn: the card is kept inside the screen, so its layout
+    /// is not centred on the anchor any more when the anchor is at an edge.
+    @Test func aNodeIsFoundWhereTheCardDrawsIt() throws {
+        let nodes = (1...8).map { DiagramSpec.Node(id: "n\($0)", label: $0 == 8 ? "Database" : "Service \($0)") }
+        let spec = DiagramSpec(layout: .grid, nodes: nodes, edges: [], beats: [.init(reveals: nodes.map(\.id))])
+        var card = Card(title: "Services", body: .diagram(spec), beats: [Beat(cue: "all", reveals: nodes.map(\.id))])
+        card.revealed = 1
+        let screen = CGRect(x: 0, y: 0, width: 1200, height: 720)
+        let anchor = Anchor.screen(displayID: 1, rects: [CGRect(x: 24, y: 300, width: 360, height: 240)], frameID: 1)
+        var canvas = CanvasState()
+        canvas.annotations = [Annotation(id: "c1", kind: .card(card), anchor: anchor)]
+        let within = CalmSpace.inner(screen)
+        let found = try #require(canvas.cardPart("Database", within: { _ in within }))
+        let drawn = try #require(card.layout(on: anchor.bounds, within: within)?.diagram.nodes.first { $0.id == "n8" })
+        #expect(found.bounds == drawn.frame)
+        #expect(within.contains(found.bounds))
     }
 }

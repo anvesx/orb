@@ -29,6 +29,19 @@ import Testing
         #expect(n.state == .closed)  // the click was outside, so the pointer is too
     }
 
+    /// A failure used to be one grey line on hover: missed by anyone not pointing at the notch.
+    @Test func aFailureOpensThePeekWithoutThePointerAndSettingsStayOnTop() {
+        var n = Notch()
+        n.apply(.call(true))
+        n.apply(.alert(true))
+        #expect(n.state == .peek)
+        n.apply(.alert(false))
+        #expect(n.state == .live)
+        n.apply(.alert(true))
+        n.apply(.openSettings(.voice))
+        #expect(n.state == .settings(.voice))
+    }
+
     @Test func eachStateHasItsSize() {
         let notch = CGSize(width: 180, height: 32)
         #expect(Notch.size(of: .closed, notch: notch) == notch)

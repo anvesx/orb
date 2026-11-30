@@ -4,7 +4,8 @@ import OrbKit
 /// `ORB_DRAW_DEMO=card`: a scripted call with no network. orb "explains" a cached read: the paper and title go down,
 /// a fixed diagram arrives after a writer-like pause, its three beats draw in step with a scripted transcript, then a
 /// mark finds a node on the card, the card is revised, the revision undone and everything erased. The model, canvas,
-/// pacer and renderer are the real ones; only the voice and the agent service are stand-ins.
+/// pacer and renderer are the real ones; only the voice and the agent service are stand-ins. `ORB_DRAW_DEMO_SIZE`
+/// (large, full) asks for a bigger card, `ORB_DRAW_DEMO_LAYOUT` (column, …) another template; `ORB_DRAW_DEMO_MARK` makes the mark a text one on that word of the real screen.
 @MainActor
 enum CardDemo {
     static var wanted: Bool { ProcessInfo.processInfo.environment["ORB_DRAW_DEMO"] == "card" }
@@ -14,8 +15,11 @@ enum CardDemo {
         + "hits straight away. Only when it has nothing, misses go to the database, which is slower but always right."
     nonisolated static let writerPause: Duration = .milliseconds(1200)
 
+    nonisolated static let layout = ProcessInfo.processInfo.environment["ORB_DRAW_DEMO_LAYOUT"]
+        .flatMap(DiagramSpec.Layout.init(rawValue:)) ?? .row
+
     nonisolated static let spec = DiagramSpec(
-        layout: .row,
+        layout: layout,
         nodes: [.init(id: "req", label: "Request", shape: .pill),
                 .init(id: "cache", label: "Cache", tone: .accent, detail: "hit: answer now"),
                 .init(id: "db", label: "Database", shape: .drum)],
@@ -23,7 +27,7 @@ enum CardDemo {
         beats: [.init(reveals: ["req"]), .init(reveals: ["cache", "req>cache"]), .init(reveals: ["db", "cache>db"])])
 
     nonisolated static let revised = DiagramSpec(
-        layout: .row,
+        layout: layout,
         nodes: [.init(id: "req", label: "Request", shape: .pill), .init(id: "cdn", label: "CDN", tone: .good),
                 .init(id: "cache", label: "Cache", tone: .accent, detail: "hit: answer now"),
                 .init(id: "db", label: "Database", shape: .drum)],
@@ -49,7 +53,8 @@ enum CardDemo {
             Telemetry.draw.event("draw.demo", ["step": .name(step), "answer": .name(answer)])
         }
         let quoted = beats.map { "\"\($0)\"" }.joined(separator: ",")
-        await op("explain", #"{"v":2,"op":"explain","opId":"d1","about":"how a read goes through a cache","title":"Read path","layout":"row","beats":["# + quoted + "]}")
+        let size = ProcessInfo.processInfo.environment["ORB_DRAW_DEMO_SIZE"].map { #","size":""# + $0 + #"""# } ?? ""
+        await op("explain", #"{"v":2,"op":"explain","opId":"d1","about":"how a read goes through a cache","title":"Read path","layout":"row","beats":["# + quoted + "]" + size + "}")
         await voice.send(.agentState(.speaking))
         for (k, word) in transcript.split(separator: " ").enumerated() {
             await voice.send(.orbWords(segment: "demo", chunk: (k == 0 ? "" : " ") + word))
@@ -57,7 +62,11 @@ enum CardDemo {
         }
         await voice.send(.agentState(.listening))
         try? await Task.sleep(for: .seconds(4))
-        await op("mark", #"{"v":2,"op":"mark","opId":"d2","target":"the cache","kind":"visual","style":"circle","note":"hits"}"#)
+        if let word = ProcessInfo.processInfo.environment["ORB_DRAW_DEMO_MARK"] {  // a text on the real screen, by OCR
+            await op("mark", #"{"v":2,"op":"mark","opId":"d2","target":""# + word + #"","kind":"text","style":"box","note":"here"}"#)
+        } else {
+            await op("mark", #"{"v":2,"op":"mark","opId":"d2","target":"the cache","kind":"visual","style":"circle","note":"hits"}"#)
+        }
         try? await Task.sleep(for: .seconds(3))
         await op("erase", #"{"v":2,"op":"erase","opId":"d3","id":"last"}"#)
         await op("revise", #"{"v":2,"op":"revise","opId":"d4","id":"c1","change":"put a CDN before the cache"}"#)

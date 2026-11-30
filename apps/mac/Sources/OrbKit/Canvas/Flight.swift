@@ -21,6 +21,17 @@ public struct Flight: Equatable, Sendable {
 
     public func landed(at now: TimeInterval) -> Bool { now - start >= duration }
 
+    /// The companion hangs this far under the point it stands at.
+    public static let hang: CGFloat = 16
+
+    /// Where the companion stands for something orb shows on `screen`: under the start of a passage, under the middle
+    /// of a loop; above it when there is no room under it for a companion of `size`, so it never covers the words.
+    public static func stand(on target: CGRect, circle: Bool, screen: CGRect, size: CGSize) -> CGPoint {
+        let x = circle ? target.midX : target.minX
+        guard target.minY - hang - size.height < screen.minY else { return CGPoint(x: x, y: target.minY) }
+        return CGPoint(x: x, y: target.maxY + hang + size.height + 4)
+    }
+
     public func position(at now: TimeInterval, pointer: CGPoint) -> CGPoint {
         let end = to ?? pointer
         guard duration > 0, !landed(at: now) else { return end }

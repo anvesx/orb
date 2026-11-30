@@ -169,11 +169,14 @@ public struct Sketched: Decodable, Equatable, Sendable {
 public struct AgentError: Error, Equatable, LocalizedError {
     public var status: Int  // 0: no answer
     public var message: String
+    /// A failure code of contracts/failures.json, when the service sent one (a refused call: "worker_down").
+    public var code: String?
     public var errorDescription: String? { message }
 
-    public init(status: Int, message: String) {
+    public init(status: Int, message: String, code: String? = nil) {
         self.status = status
         self.message = message
+        self.code = code
     }
 
     public var isMissingSession: Bool { status == 404 }

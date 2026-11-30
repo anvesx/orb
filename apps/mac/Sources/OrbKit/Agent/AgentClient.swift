@@ -102,9 +102,10 @@ public struct AgentClient: AgentAPI {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let error = (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["error"]
-            let text = error.map { $0.string ?? "\($0)" }
-            throw AgentError(status: status, message: text ?? "The orb service answered HTTP \(status).")
+            let body = try? JSONDecoder().decode([String: JSONValue].self, from: data)
+            let text = body?["error"].map { $0.string ?? "\($0)" }
+            throw AgentError(status: status, message: text ?? "The orb service answered HTTP \(status).",
+                             code: body?["code"]?.string)
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

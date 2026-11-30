@@ -178,6 +178,50 @@ func synthetic(_ layout: DiagramSpec.Layout, _ n: Int, labelled: Bool = true) ->
         #expect(card.paper.width > paper.width || card.paper.height > paper.height)
     }
 
+    /// 2026-11-29: a card at the left edge grew around its centre and its title went off the screen.
+    @Test func aCardThatGrowsAtTheEdgeStaysOnTheScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1200, height: 720)
+        let within = CalmSpace.inner(screen)
+        for paper in [CGRect(x: 24, y: 300, width: 360, height: 240), CGRect(x: 816, y: 456, width: 360, height: 240)] {
+            let card = DiagramLayout.card(title: "Twelve services", spec: synthetic(.grid, 12), measure: fakeMeasure,
+                                          paper: paper, within: within)
+            #expect(card.paper.width > paper.width || card.paper.height > paper.height)
+            #expect(within.insetBy(dx: -0.5, dy: -0.5).contains(card.paper), "\(card.paper)")
+            #expect(card.problems.isEmpty, "\(card.problems)")
+        }
+    }
+
+    @Test func aBigCardDrawsItsDiagramBig() {
+        let paper = CGRect(x: 24, y: 24, width: 1152, height: 656)
+        let normal = DiagramLayout.card(title: "Tea", spec: synthetic(.row, 3), measure: fakeMeasure, paper: paper)
+        let full = DiagramLayout.card(title: "Tea", spec: synthetic(.row, 3), measure: fakeMeasure, paper: paper,
+                                      largest: Card.Size.full.largest)
+        #expect(normal.diagram.scale <= DiagramLayout.largest)
+        #expect(full.diagram.scale > 1.5)
+        #expect(full.problems.isEmpty, "\(full.problems)")
+    }
+
+    /// 2026-11-30: a full card showed the whole screen while its diagram was written, then shrank to a 432 pt column
+    /// of four steps: the paper hugged the diagram and a column stayed a column on a wide screen.
+    @Test func aBigCardKeepsItsPaperAndItsDiagramFillsIt() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let room = CalmSpace.inner(screen)
+        for size in [Card.Size.large, .full] {
+            let paper = CGRect(origin: CGPoint(x: room.midX, y: room.midY), size: .zero)
+                .insetBy(dx: -CalmSpace.paper(beats: 4, size: size, on: screen).width / 2,
+                         dy: -CalmSpace.paper(beats: 4, size: size, on: screen).height / 2)
+            let card = DiagramLayout.card(title: "Amazon Nova System Design Overview", spec: synthetic(.column, 4),
+                                          measure: fakeMeasure, paper: paper, within: room, largest: size.largest,
+                                          keep: true)
+            #expect(card.paper == paper, "\(size): \(card.paper)")
+            #expect(card.diagram.frame.width > paper.width * 0.6, "\(size): \(card.diagram.frame)")
+            #expect(card.problems.isEmpty, "\(card.problems)")
+        }
+        let normal = DiagramLayout.card(title: "Tea", spec: synthetic(.column, 4), measure: fakeMeasure,
+                                        paper: CGRect(x: 200, y: 200, width: 360, height: 240))
+        #expect(normal.diagram.layout == .column)
+    }
+
     func distance(_ p: CGPoint, to rect: CGRect) -> CGFloat {
         let dx = max(rect.minX - p.x, 0, p.x - rect.maxX), dy = max(rect.minY - p.y, 0, p.y - rect.maxY)
         return hypot(dx, dy)

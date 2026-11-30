@@ -123,3 +123,25 @@ def test_orb_lines_skip_the_otel_handlers_on_the_root_logger_and_keep_the_consol
         assert orb.handlers == before[1] + [console] and orb.propagate is False
     finally:
         root.handlers[:], orb.handlers[:], orb.propagate = before
+
+
+def test_a_flush_waits_for_all_providers_at_once_and_never_past_its_budget(monkeypatch):
+    """A call's process has 10 s to end before LiveKit kills it; three providers flushed one after another with 5 s
+    each took up to 15 s when New Relic was slow, and every call's process was killed (2026-11-30)."""
+    import time as clock
+
+    class Slow:
+        def __init__(self, s):
+            self.s = s
+
+        def force_flush(self, timeout_millis):
+            clock.sleep(min(self.s, timeout_millis / 1000))
+
+    monkeypatch.setattr(telemetry, "_providers", [Slow(0.3), Slow(0.3), Slow(0.3)])
+    t0 = clock.perf_counter()
+    telemetry.flush()
+    assert clock.perf_counter() - t0 < 0.6  # at once, not 0.9 s one after another
+    monkeypatch.setattr(telemetry, "_providers", [Slow(30), Slow(30)])
+    t0 = clock.perf_counter()
+    telemetry.flush(budget_s=0.2)
+    assert clock.perf_counter() - t0 < 0.5

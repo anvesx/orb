@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A card on the canvas (drawing-engine.md section 4.4): paper and a title at once, then a diagram revealed beat by
@@ -9,19 +10,35 @@ public struct Card: Equatable, Sendable {
         case diagram(DiagramSpec)
     }
 
+    /// How much of the screen the card may take: `explain`'s `size`, large or full when the person asks for a big
+    /// or full-screen diagram.
+    public enum Size: String, Codable, Sendable {
+        case normal, large, full
+
+        /// The diagram's largest scale: a big card draws a big diagram, not a small one on a lot of paper.
+        public var largest: CGFloat {
+            switch self {
+            case .normal: DiagramLayout.largest
+            case .large: 1.6
+            case .full: 2.2
+            }
+        }
+    }
+
     public var title: String
     public var body: Body
     public var beats: [Beat]
     /// Beats `0..<revealed` are on the screen.
     public var revealed: Int
+    public var size: Size
 
-    public init(title: String, body: Body, beats: [Beat], revealed: Int = 0) {
-        (self.title, self.body, self.beats, self.revealed) = (title, body, beats, revealed)
+    public init(title: String, body: Body, beats: [Beat], revealed: Int = 0, size: Size = .normal) {
+        (self.title, self.body, self.beats, self.revealed, self.size) = (title, body, beats, revealed, size)
     }
 
     /// A card whose writer has not answered yet: one beat per phrase orb will say.
-    public static func pending(title: String, about: String, cues: [String]) -> Card {
-        Card(title: title, body: .pending(about: about), beats: cues.map { Beat(cue: $0, reveals: []) })
+    public static func pending(title: String, about: String, cues: [String], size: Size = .normal) -> Card {
+        Card(title: title, body: .pending(about: about), beats: cues.map { Beat(cue: $0, reveals: []) }, size: size)
     }
 
     public var spec: DiagramSpec? {

@@ -5,6 +5,7 @@ from typing import get_args
 
 import httpx
 import pytest
+from types import SimpleNamespace as NS
 from livekit.agents import llm
 from google.genai import types
 from livekit.plugins.google.realtime import api_proto
@@ -94,16 +95,50 @@ class FakeSession:
         self.room_options = room_options
 
 
+class Ctx:
+    """The job: a room that connects, and that can be deleted (the app then hangs up). `not_found` deletes are
+    refused first, as LiveKit's API does for a room made a moment before."""
+
+    def __init__(self, connected=True, not_found=0):
+        self.connected, self.deleted, self.not_found, self.left = connected, False, not_found, None
+        ctx = self
+
+        class Room:
+            remote_participants = {}
+            name = "orb-web-1"
+
+            def isconnected(self):
+                return ctx.connected and not ctx.deleted
+
+        class Rooms:
+            async def delete_room(self, req):
+                if ctx.not_found:
+                    ctx.not_found -= 1
+                    raise RuntimeError("twirp error not_found: room not found")
+                ctx.deleted = True
+
+        self.room = Room()
+        self.api = type("Api", (), {"room": Rooms()})()
+
+    async def connect(self):
+        self.connected = True
+
+    def shutdown(self, reason=""):
+        self.left = reason
+
+
 class FakeBench:
-    def __init__(self):
-        self.sent = []
+    """Like the real one, it drops what is sent before the room is connected."""
+
+    def __init__(self, ctx=None):
+        self.sent, self.ctx = [], ctx
 
     def send(self, kind, **data):
-        self.sent.append((kind, data))
+        if self.ctx is None or self.ctx.connected:
+            self.sent.append((kind, data))
 
-
-class Ctx:
-    room = type("Room", (), {"remote_participants": {}})()
+    async def drain(self, timeout):
+        pass
 
 
 def gemini_call(monkeypatch, instructions_status=200, cfg=None, vad=None):
@@ -114,15 +149,17 @@ def gemini_call(monkeypatch, instructions_status=200, cfg=None, vad=None):
     def handler(req):
         return httpx.Response(instructions_status, json={"instructions": "orb rules"})
 
-    bench = FakeBench()
+    ctx = Ctx()
+    bench = FakeBench(ctx)
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
             s = main.Settings.from_env()
-            await main.gemini_call(Ctx(), http, s, "web-1", cfg or {"voice_mode": "gemini-live", "gemini_voice": "Kore"}, bench,
+            await main.gemini_call(ctx, http, s, "web-1", cfg or {"voice_mode": "gemini-live", "gemini_voice": "Kore"}, bench,
                                    FakeSession.drains, vad)
 
     asyncio.run(go())
+    FakeSession.made[0].ctx = ctx
     return FakeSession.made[0], bench
 
 
@@ -135,19 +172,22 @@ def test_a_gemini_call_uses_only_the_realtime_model_and_the_session_instructions
     assert kind == "session" and data["tts"] == "gemini" and data["voice"] == "Kore"
 
 
-def test_a_worker_without_the_key_tells_the_page_and_does_not_crash(monkeypatch):
+def test_a_worker_without_the_key_tells_the_app_and_ends_the_call(monkeypatch):
+    """The message was sent before the room was connected, so it was dropped, and the call sat silent (2026-11-29)."""
     monkeypatch.setattr(main, "AgentSession", FakeSession)
     FakeSession.made = []
-    bench = FakeBench()
+    ctx = Ctx(connected=False)
+    bench = FakeBench(ctx)
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"instructions": "x"}))) as http:
             monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-            await main.gemini_call(Ctx(), http, main.Settings.from_env(), "web-1", {"voice_mode": "gemini-live"}, bench, [])
+            await main.gemini_call(ctx, http, main.Settings.from_env(), "web-1", {"voice_mode": "gemini-live"}, bench, [])
 
     asyncio.run(go())
-    assert FakeSession.made == [] and bench.sent == [("error", {"error": bench.sent[0][1]["error"]})]
-    assert "no API key in the voice worker" in bench.sent[0][1]["error"]
+    (kind, data), = bench.sent
+    assert FakeSession.made == [] and kind == "failure" and data["code"] == "key_missing"
+    assert "no API key in the voice worker" in data["detail"] and ctx.deleted
 
 
 def test_a_gemini_call_starts_with_the_voice_rules_when_the_agent_service_fails(monkeypatch):
@@ -155,15 +195,43 @@ def test_a_gemini_call_starts_with_the_voice_rules_when_the_agent_service_fails(
     assert session.started[1].instructions == gemini.VOICE_RULES.strip()
 
 
-def test_a_gemini_error_reaches_the_page_once_and_retries_stay_quiet(monkeypatch):
+def test_a_session_that_closes_on_an_error_tells_the_app_once_and_ends_the_call(monkeypatch):
+    """The session closed on a Gemini error but the room lived on, about 5 minutes of a silent call (2026-11-29)."""
     session, bench = gemini_call(monkeypatch)
     retry = llm.RealtimeModelError(timestamp=0.0, label="gemini", error=Exception("1011 blip"), recoverable=True)
     session.fire("error", type("Ev", (), {"error": retry})())
+    assert not any(k == "failure" for k, _ in bench.sent)  # the plugin retries: nothing to tell yet
+
+    async def close(ev):
+        session.fire("close", ev)
+        await asyncio.gather(*main.ENDING)
+
     fatal = model_error(Exception("API key not valid"))
-    for _ in range(2):
-        session.fire("error", type("Ev", (), {"error": fatal})())
-    errors = [d["error"] for k, d in bench.sent if k == "error"]
-    assert len(errors) == 1 and "refused the API key" in errors[0]
+    asyncio.run(close(type("Ev", (), {"error": fatal, "reason": "error"})()))
+    sent = [d for k, d in bench.sent if k == "failure"]
+    assert [d["code"] for d in sent] == ["key_rejected"] and "refused the API key" in sent[0]["detail"]
+    assert session.ctx.deleted
+
+
+def test_a_room_the_api_cannot_find_yet_is_deleted_on_a_later_try_or_left():
+    """LiveKit's ctx.delete_room() says nothing on NOT_FOUND, and a room made a second before is often not found yet:
+    the call stayed open in 4 of 8 early failures (2026-11-30)."""
+    later, never = Ctx(not_found=2), Ctx(not_found=99)
+    asyncio.run(main.delete_room(later, "web-1", "key_missing"))
+    asyncio.run(main.delete_room(never, "web-1", "key_missing", tries=2))
+    assert later.deleted and later.left is None
+    assert not never.deleted and never.left == "key_missing"  # the agent leaves: the app sees it go
+
+
+def test_a_session_that_closes_because_the_person_left_ends_quietly(monkeypatch):
+    session, bench = gemini_call(monkeypatch)
+
+    async def close():
+        session.fire("close", type("Ev", (), {"error": None, "reason": "participant_disconnected"})())
+        await asyncio.gather(*main.ENDING)
+
+    asyncio.run(close())
+    assert not any(k == "failure" for k, _ in bench.sent) and not session.ctx.deleted
 
 
 def test_both_modes_share_the_transcript_and_state_events(monkeypatch):
@@ -363,3 +431,115 @@ def test_a_failed_drawing_is_said_in_a_reply_of_its_own(monkeypatch):
     screen.on_failure("mark", '{"found": false, "why": "Nothing like the Export button is on the screen."}')
     assert session.replies == ["Your mark on the person's screen did not work: Nothing like the Export button is on "
                                "the screen. Tell them in a few words; do not retry."]
+
+
+class FakeLive:
+    """client.aio.live: connect fails with the errors given, one per try, then opens."""
+
+    def __init__(self, errors):
+        self.errors, self.configs = list(errors), []
+
+    def connect(self, *, model, config):
+        live = self
+
+        class Connect:
+            async def __aenter__(self):
+                live.configs.append(config)
+                if live.errors:
+                    raise live.errors.pop(0)
+                return "socket"
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return Connect()
+
+
+def patient(errors, handle="h1", monkeypatch=None):
+    live = FakeLive(errors)
+    sess = NS(_session_resumption_handle=handle, _resumption_chat_ctx="ctx", connects=0,
+              _build_connect_config=lambda: f"config(handle={sess._session_resumption_handle})")
+    links = []
+    return gemini_live._PatientLive(live, sess, links.append), live, sess, links
+
+
+ALREADY = Exception("1008 None. BidiGenerateContent session is already connected to an existing client")
+
+
+def test_a_resume_refused_as_already_connected_waits_and_tries_again(monkeypatch):
+    """After a drop Google holds the old socket for about a second; the plugin's reconnect 0.1 s later was refused
+    with 1008 and the call died (2026-11-29). A refused connect is now tried again after a short wait."""
+    monkeypatch.setattr(gemini_live, "BACKOFF", (0.01, 0.01, 0.01))
+    p, live, sess, links = patient([ALREADY, ALREADY])
+    sess.connects = 1  # a reconnect, not the call's first connect
+
+    async def go():
+        async with p.connect(model="m", config="config(handle=h1)") as socket:
+            return socket
+
+    assert asyncio.run(go()) == "socket" and len(live.configs) == 3
+    assert links == ["reconnecting", "recovered"] and sess._session_resumption_handle == "h1"
+
+
+def test_a_handle_that_stays_refused_is_dropped_and_the_history_is_sent_again(monkeypatch):
+    monkeypatch.setattr(gemini_live, "BACKOFF", (0.01, 0.01))
+    p, live, sess, _ = patient([ALREADY, ALREADY, ALREADY])
+
+    async def go():
+        async with p.connect(model="m", config="config(handle=h1)") as socket:
+            return socket
+
+    assert asyncio.run(go()) == "socket"
+    assert sess._session_resumption_handle is None and sess._resumption_chat_ctx is None
+    assert live.configs[-1] == "config(handle=None)"  # without the handle the plugin sends the chat again
+
+
+def test_other_connect_errors_are_not_retried_here(monkeypatch):
+    p, live, _, links = patient([Exception("1008 policy violation: model not found")])
+
+    async def go():
+        async with p.connect(model="m", config="c"):
+            pass
+
+    with pytest.raises(Exception, match="model not found"):
+        asyncio.run(go())
+    assert len(live.configs) == 1 and links == []
+
+
+def test_the_first_connect_of_a_call_sends_no_status():
+    p, _, _, links = patient([])
+
+    async def go():
+        async with p.connect(model="m", config="c"):
+            pass
+
+    asyncio.run(go())
+    assert links == []
+
+
+def test_back_after_a_drop_mid_turn_orb_asks_the_person_to_say_it_again(monkeypatch):
+    """A drop while the person spoke lost their words: no turn, no reply, a silent call (2026-11-30, 1 of 4 drops).
+    Back after a drop with the person's turn unanswered, orb says so and asks again; between turns it says nothing."""
+    session, bench = gemini_call(monkeypatch)
+    link = session.kwargs["llm"].on_link
+    drop = llm.RealtimeModelError(timestamp=0.0, label="gemini", error=Exception("1006 abnormal closure"),
+                                  recoverable=True)
+
+    def statuses():
+        return [d["code"] for k, d in bench.sent if k == "status"]
+
+    session.fire("user_state_changed", NS(new_state="speaking", created_at=10.0))
+    link("reconnecting")
+    link("recovered")  # a planned restart (GoAway, new tools): no drop came first, nothing to say
+    assert statuses() == [] and getattr(session, "replies", []) == []
+    session.fire("error", type("Ev", (), {"error": drop})())
+    link("reconnecting")
+    link("recovered")
+    (asked,) = session.replies
+    assert "say it again" in asked and statuses() == ["model_reconnecting", "model_recovered"]
+    assert [d["code"] for k, d in bench.sent if k == "failure"] == ["words_lost"]
+    session.fire("agent_state_changed", NS(new_state="speaking"))  # orb answered: the turn is over
+    session.fire("error", type("Ev", (), {"error": drop})())
+    link("reconnecting")
+    link("recovered")  # a drop between turns: said as reconnecting, no ask
+    assert len(session.replies) == 1 and statuses()[-2:] == ["model_reconnecting", "model_recovered"]
