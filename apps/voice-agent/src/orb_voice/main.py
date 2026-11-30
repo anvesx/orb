@@ -99,6 +99,8 @@ class Bench:
 
 
 ENDING: set[asyncio.Task] = set()  # calls being ended by a failure
+WORDS_LOST = ("The connection dropped for a moment while the person was talking, and you did not hear them. In one "
+              "short sentence, say so and ask them to say it again.")
 
 
 async def end_call(ctx: JobContext, bench: Bench, sid: str, code: str, detail: str = "") -> None:
@@ -400,12 +402,24 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
     try:
         if faults.current == "no_key":
             raise ValueError("fault: API key is required")
-        session = AgentSession(llm=gemini_live.make_model(cfg, turns), **(observer(vad) if vad else {}))
+        live: dict = {}  # the session and its clock, once they exist
+
+        def on_link(state: str) -> None:
+            failures.status(bench, "model_reconnecting" if state == "reconnecting" else "model_recovered")
+            clock = live.get("clock")
+            # a drop while the person spoke lost their words: no turn formed, and the call went quiet (2026-11-30)
+            if state == "recovered" and clock and clock.started is not None and clock.first_audio is None:
+                failures.send(bench, "words_lost")
+                live["session"].generate_reply(instructions=WORDS_LOST)
+
+        model = gemini_live.make_model(cfg, turns, on_link=on_link)
+        session = AgentSession(llm=model, **(observer(vad) if vad else {}))
     except Exception as e:  # no key in the worker's environment, or a plugin that refuses the options
         await end_call(ctx, bench, sid, failures.classify(e), gemini_live.explain(e))
         return
     clock = TurnClock(sid, bench, s.vad_min_silence if vad else 0.0)
     turns.clock = clock
+    live.update(session=session, clock=clock)
     watch(session, bench, sid, s, clock)
     screen = ScreenTools(ctx.room, sid, bench, s.log_text, clock) if cfg.get("gemini_screen") else None
     tools = (gemini_live.provider_tools(cfg) + ([turns.tool()] if turns.personas else [])
@@ -450,6 +464,9 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
     # with the screen on, the app's screen track is Gemini's video input (1 frame/s while the person talks, see observer)
     room_options = room_io.RoomOptions(video_input=True) if screen else NOT_GIVEN
     await session.start(room=ctx.room, agent=Agent(instructions=instructions, tools=tools), room_options=room_options)
+    if faults.current == "gemini_drop":
+        drop = asyncio.create_task(faults.drop_gemini(model))
+        drains.append(lambda: asyncio.wait([drop], timeout=0.1))
     if faults.current == "model_error":  # LiveKit's own path for an error the plugin can't retry
         asyncio.get_running_loop().call_later(2.0, session._on_error, llm.RealtimeModelError(
             timestamp=time.time(), label="fault", error=Exception("1006 None. abnormal closure [fault]"),

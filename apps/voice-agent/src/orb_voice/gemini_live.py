@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 
 import httpx
 from google.genai import types
@@ -67,9 +68,86 @@ def options(cfg: dict) -> dict:
     }
 
 
+# After a drop Google holds the old socket for about a second, and a resume sooner is refused with 1008 "already
+# connected"; the plugin took that as fatal (a failed connect is never retried) and the call died (2026-11-29). The
+# plugin's own backoff for the reconnect is 0.1 s. Fix in the style of the Firebase and ADK fixes for this model.
+BACKOFF = (0.5, 1.0, 2.0)
+ALREADY_CONNECTED = "already connected"
+
+
+class _PatientLive:
+    """client.aio.live with a connect that waits out "already connected": tries again after BACKOFF, then once
+    without the resume handle (the plugin then sends the conversation again from LiveKit's own history). It also
+    tells `on_link` when the call reconnects and when it is back."""
+
+    def __init__(self, live, session, on_link):
+        self._live, self._session, self._on_link = live, session, on_link
+
+    def connect(self, *, model, config):
+        return _PatientConnect(self, model, config)
+
+
+class _PatientConnect:
+    def __init__(self, patient: _PatientLive, model, config):
+        self._p, self._model, self._config, self._cm = patient, model, config, None
+
+    async def __aenter__(self):
+        sess, again = self._p._session, self._p._session.connects > 0
+        if again:
+            self._p._on_link("reconnecting")
+        waits = list(BACKOFF)
+        while True:
+            self._cm = self._p._live.connect(model=self._model, config=self._config)
+            try:
+                socket = await self._cm.__aenter__()
+                break
+            except Exception as e:
+                if ALREADY_CONNECTED not in str(e).lower():
+                    raise
+                if waits:
+                    await asyncio.sleep(waits.pop(0) * random.uniform(0.8, 1.2))
+                elif sess._session_resumption_handle is not None:
+                    log.warning("Gemini Live refused the resume handle: connecting without it")
+                    sess._session_resumption_handle = sess._resumption_chat_ctx = None
+                    self._config = sess._build_connect_config()
+                else:
+                    raise
+        sess.connects += 1
+        if again:
+            self._p._on_link("recovered")
+        return socket
+
+    async def __aexit__(self, *exc):
+        return await self._cm.__aexit__(*exc)
+
+
+class _Client:
+    """The plugin's genai client, with `aio.live` patient (the only part the session uses to connect)."""
+
+    def __init__(self, client, live: _PatientLive):
+        self._client, self.aio = client, _Aio(client.aio, live)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+class _Aio:
+    def __init__(self, aio, live):
+        self._aio, self.live = aio, live
+
+    def __getattr__(self, name):
+        return getattr(self._aio, name)
+
+
 class _Session(realtime_api.RealtimeSession):
     """The plugin's session, plus two server messages that the plugin only logs or drops (Google Search's queries and
     the cancel of a tool call), a blocking behaviour per tool, and the screen's JPEG encoding in a thread."""
+
+    def __init__(self, realtime_model):
+        super().__init__(realtime_model)  # makes the client; the first connect runs once the event loop is free
+        self.connects = 0
+        on_link = realtime_model.on_link or (lambda state: None)
+        self._client = _Client(self._client, _PatientLive(self._client.aio.live, self, on_link))
 
     def _build_connect_config(self) -> types.LiveConnectConfig:
         conf = super()._build_connect_config()
@@ -104,9 +182,9 @@ class _Session(realtime_api.RealtimeSession):
 
 
 class Model(google.realtime.RealtimeModel):
-    def __init__(self, turns=None, **opts):
+    def __init__(self, turns=None, on_link=None, **opts):
         super().__init__(**opts)
-        self.turns = turns
+        self.turns, self.on_link = turns, on_link
 
     def session(self, *, turn_detection_disabled: bool = False) -> realtime_api.RealtimeSession:
         sess = _Session(self)
@@ -114,10 +192,11 @@ class Model(google.realtime.RealtimeModel):
         return sess
 
 
-def make_model(cfg: dict, turns=None) -> Model:
+def make_model(cfg: dict, turns=None, on_link=None) -> Model:
     """The model of a Gemini Live call. It reads GOOGLE_API_KEY from the environment; nothing connects until the
-    session starts. `turns` (GeminiTurns) hears of each search and each cancelled tool call."""
-    return Model(turns, **options(cfg))
+    session starts. `turns` (GeminiTurns) hears of each search and each cancelled tool call; `on_link` of a reconnect
+    ("reconnecting", "recovered")."""
+    return Model(turns, on_link, **options(cfg))
 
 
 def provider_tools(cfg: dict) -> list:

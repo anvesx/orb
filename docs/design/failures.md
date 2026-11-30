@@ -63,9 +63,19 @@ LiveKit's own `_on_error`).
 | model_error | model_lost | ended in 4–5 s |
 | brain_fail (voice core) | brain_failed | ended in 2–3 s |
 
-## 5. Still to do
-- **Gemini's resume:** retry the 1008 "already connected" with backoff before giving up, and send
-  `model_reconnecting` / `model_recovered`.
+## 5. Gemini's resume (`gemini_live._PatientLive`)
+After a drop the plugin reconnects 0.1 s later with its resume handle; Google may still hold the old socket and
+refuse with 1008 "already connected", and the plugin took a failed connect as fatal. The session's client now has a
+patient `connect`: that refusal is tried again after 0.5, 1 and 2 s (with jitter), then once without the handle (the
+plugin then sends the conversation again from LiveKit's history). Any other connect error fails as before. The app
+gets `model_reconnecting` and `model_recovered`. Back after a drop while the person's turn had no answer yet, the
+worker sends `words_lost` and Gemini asks them to say it again: their words were lost with the socket.
+
+Proved with the `gemini_drop` fault (the socket cut without a goodbye, 1006): 4 of 4 calls reconnected, asked to
+repeat and went on (2026-11-30). Google accepted every resume in 8 drops, so the 1008 retry itself is covered by
+unit tests only.
+
+## 6. Still to do
 - **The app:**
   - a failure card in the notch (visible, not on hover) with the actions;
   - the `say` line spoken by the Mac's own voice, since a dead backend can't speak;

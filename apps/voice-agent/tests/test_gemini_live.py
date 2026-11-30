@@ -5,6 +5,7 @@ from typing import get_args
 
 import httpx
 import pytest
+from types import SimpleNamespace as NS
 from livekit.agents import llm
 from google.genai import types
 from livekit.plugins.google.realtime import api_proto
@@ -430,3 +431,104 @@ def test_a_failed_drawing_is_said_in_a_reply_of_its_own(monkeypatch):
     screen.on_failure("mark", '{"found": false, "why": "Nothing like the Export button is on the screen."}')
     assert session.replies == ["Your mark on the person's screen did not work: Nothing like the Export button is on "
                                "the screen. Tell them in a few words; do not retry."]
+
+
+class FakeLive:
+    """client.aio.live: connect fails with the errors given, one per try, then opens."""
+
+    def __init__(self, errors):
+        self.errors, self.configs = list(errors), []
+
+    def connect(self, *, model, config):
+        live = self
+
+        class Connect:
+            async def __aenter__(self):
+                live.configs.append(config)
+                if live.errors:
+                    raise live.errors.pop(0)
+                return "socket"
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return Connect()
+
+
+def patient(errors, handle="h1", monkeypatch=None):
+    live = FakeLive(errors)
+    sess = NS(_session_resumption_handle=handle, _resumption_chat_ctx="ctx", connects=0,
+              _build_connect_config=lambda: f"config(handle={sess._session_resumption_handle})")
+    links = []
+    return gemini_live._PatientLive(live, sess, links.append), live, sess, links
+
+
+ALREADY = Exception("1008 None. BidiGenerateContent session is already connected to an existing client")
+
+
+def test_a_resume_refused_as_already_connected_waits_and_tries_again(monkeypatch):
+    """After a drop Google holds the old socket for about a second; the plugin's reconnect 0.1 s later was refused
+    with 1008 and the call died (2026-11-29). A refused connect is now tried again after a short wait."""
+    monkeypatch.setattr(gemini_live, "BACKOFF", (0.01, 0.01, 0.01))
+    p, live, sess, links = patient([ALREADY, ALREADY])
+    sess.connects = 1  # a reconnect, not the call's first connect
+
+    async def go():
+        async with p.connect(model="m", config="config(handle=h1)") as socket:
+            return socket
+
+    assert asyncio.run(go()) == "socket" and len(live.configs) == 3
+    assert links == ["reconnecting", "recovered"] and sess._session_resumption_handle == "h1"
+
+
+def test_a_handle_that_stays_refused_is_dropped_and_the_history_is_sent_again(monkeypatch):
+    monkeypatch.setattr(gemini_live, "BACKOFF", (0.01, 0.01))
+    p, live, sess, _ = patient([ALREADY, ALREADY, ALREADY])
+
+    async def go():
+        async with p.connect(model="m", config="config(handle=h1)") as socket:
+            return socket
+
+    assert asyncio.run(go()) == "socket"
+    assert sess._session_resumption_handle is None and sess._resumption_chat_ctx is None
+    assert live.configs[-1] == "config(handle=None)"  # without the handle the plugin sends the chat again
+
+
+def test_other_connect_errors_are_not_retried_here(monkeypatch):
+    p, live, _, links = patient([Exception("1008 policy violation: model not found")])
+
+    async def go():
+        async with p.connect(model="m", config="c"):
+            pass
+
+    with pytest.raises(Exception, match="model not found"):
+        asyncio.run(go())
+    assert len(live.configs) == 1 and links == []
+
+
+def test_the_first_connect_of_a_call_sends_no_status():
+    p, _, _, links = patient([])
+
+    async def go():
+        async with p.connect(model="m", config="c"):
+            pass
+
+    asyncio.run(go())
+    assert links == []
+
+
+def test_back_after_a_drop_mid_turn_orb_asks_the_person_to_say_it_again(monkeypatch):
+    """A drop while the person spoke lost their words: no turn, no reply, a silent call (2026-11-30, 1 of 4 drops).
+    Back after a drop with the person's turn unanswered, orb says so and asks again; between turns it says nothing."""
+    session, bench = gemini_call(monkeypatch)
+    link = session.kwargs["llm"].on_link
+    link("reconnecting")
+    link("recovered")  # nobody was speaking: a quiet reconnect
+    assert getattr(session, "replies", []) == []
+    assert [d["code"] for k, d in bench.sent if k == "status"] == ["model_reconnecting", "model_recovered"]
+    session.fire("user_state_changed", NS(new_state="speaking", created_at=10.0))
+    link("reconnecting")
+    link("recovered")
+    (asked,) = session.replies
+    assert "say it again" in asked
+    assert [d["code"] for k, d in bench.sent if k == "failure"] == ["words_lost"]

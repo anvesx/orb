@@ -10,7 +10,7 @@ import asyncio
 import os
 
 TOPIC = "orb.fault"
-KNOWN = ("service_down", "no_key", "brain_fail", "model_error")
+KNOWN = ("service_down", "no_key", "brain_fail", "model_error", "gemini_drop")
 current = ""  # this job's fault (one job per process)
 
 
@@ -40,3 +40,14 @@ async def read(ctx, wait: float = 2.0) -> str:
         ctx.room.off("data_received", data)
     current = name if name in KNOWN else ""
     return current
+
+
+async def drop_gemini(model, after: float = 3.0) -> None:
+    """Cuts Gemini Live's socket without a goodbye, as a lost connection does (1006): the plugin then resumes, and
+    Google may refuse the resume as "already connected"."""
+    await asyncio.sleep(after)
+    for session in list(model._sessions):
+        live = getattr(session, "_active_session", None)
+        ws = getattr(live, "_ws", None)
+        if ws is not None:
+            ws.transport.abort()
