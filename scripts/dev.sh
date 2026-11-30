@@ -92,18 +92,26 @@ wait_tunnel() { # url seconds
 
 is_local() { [[ "$1" =~ ^wss?://(127\.0\.0\.1|localhost|\[::1\])([:/]|$) ]]; }
 
-keep() { # name command... : the command, started again when it exits, 2 s later and doubling to 30 s (reset after a minute up). The
-  # voice worker: a crash or a lost LiveKit must not leave orb without a voice until someone restarts the stack.
-  local name=$1 delay=2 child t0 code
+keep() { # name command... : the command, started again when it exits, 2 s later and doubling to 30 s (reset after a
+  # minute up). The voice worker: a crash or a lost LiveKit must not leave orb without a voice until someone restarts
+  # the stack. Stopped, it gives the command 8 s and then kills it, inside cleanup's 10 s: no worker left behind.
+  local name=$1 delay=2 child="" t0 code
   shift
-  trap 'kill "$child" 2>/dev/null; wait "$child" 2>/dev/null; exit 0' TERM INT
+  stop() {
+    [[ -n "$child" ]] && kill "$child" 2>/dev/null
+    for _ in $(seq 1 80); do kill -0 "$child" 2>/dev/null || exit 0; sleep 0.1; done
+    kill -KILL "$child" 2>/dev/null
+    exit 0
+  }
+  trap stop TERM INT
   while true; do
     t0=$SECONDS
     "$@" & child=$!
-    wait "$child"; code=$?
+    code=0
+    wait "$child" || code=$?  # under set -e a crash's non-zero code would end keep itself
     (( SECONDS - t0 > 60 )) && delay=2
     echo "$(date '+%F %T') the $name exited with $code; starting it again in ${delay}s" >&2
-    sleep "$delay"
+    sleep "$delay" & wait $! || true  # a background sleep: a stop is handled at once, not after it
     delay=$(( delay < 30 ? delay * 2 : 30 ))
   done
 }

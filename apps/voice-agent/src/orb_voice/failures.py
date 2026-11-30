@@ -6,6 +6,8 @@ room is deleted), so the app never stays in a call that cannot hear.
 """
 from __future__ import annotations
 
+import re
+
 F = lambda severity, title, say, *actions: {"severity": severity, "title": title, "say": say,  # noqa: E731
                                             "actions": list(actions)}
 
@@ -47,8 +49,10 @@ _BY_PART = {"stt_error": "ears_failed", "tts_error": "mouth_failed", "llm_error"
 
 
 def _text(error: object) -> str:
-    """The error and its causes, lower case: a LiveKit error wraps the plugin's exception, which wraps Google's."""
-    parts, seen, e = [], set(), error
+    """The error and its causes, lower case: a LiveKit error wraps the plugin's exception, which wraps Google's. The
+    wrapper itself is left out: its text holds a timestamp, whose digits read as close codes ("1007")."""
+    parts, seen = [], set()
+    e = getattr(error, "error", None) if getattr(error, "type", None) in _BY_PART else error
     while e is not None and id(e) not in seen:
         seen.add(id(e))
         parts.append(f"{type(e).__name__} {e}")
@@ -58,25 +62,28 @@ def _text(error: object) -> str:
 
 def classify(error: object) -> str:
     """The failure code of an error: what the person can act on first (a key, a quota, the internet), then the part of
-    orb that failed."""
-    text = _text(error)
+    orb that failed. The Gemini rules (key, quota, close codes, model) are for Gemini's parts only: the brain may be the
+    agent service or Claude, whose 404 or 429 is the brain failing, not a Gemini setting."""
+    text, part = _text(error), getattr(error, "type", None)
+    gemini = part != "llm_error"  # Gemini Live, its ears and mouth, or a plain exception from making the session
     if "api key is required" in text:
         return "key_missing"
-    if any(s in text for s in ("api key not valid", "api_key_invalid", "permission_denied", "unauthenticated",
-                               " 401", " 403", "invalid api key")):
-        return "key_rejected"
-    if any(s in text for s in ("resource_exhausted", "quota", " 429", "rate limit")):
-        return "quota"
-    if "1007" in text or "context exhausted" in text:
-        return "context_full"
     if any(s in text for s in ("connecterror", "gaierror", "connection refused", "network", "name or service not known",
                                "nodename nor servname", "cannot connect to host")):
         return "network_lost"
-    if "already connected" in text:
-        return "model_lost"
-    if any(s in text for s in ("not found", "not supported", "1008", "policy violation")):
-        return "model_refused"
-    return _BY_PART.get(getattr(error, "type", None), "voice_failed")
+    if gemini:
+        if any(s in text for s in ("api key not valid", "api_key_invalid", "permission_denied", "unauthenticated",
+                                   " 401", " 403", "invalid api key")):
+            return "key_rejected"
+        if any(s in text for s in ("resource_exhausted", "quota", " 429", "rate limit")):
+            return "quota"
+        if re.search(r"\b1007\b", text) or "context exhausted" in text:
+            return "context_full"
+        if "already connected" in text:
+            return "model_lost"
+        if any(s in text for s in ("not found", "not supported", "policy violation")) or re.search(r"\b1008\b", text):
+            return "model_refused"
+    return _BY_PART.get(part, "voice_failed")
 
 
 def send(bench, code: str, detail: str = "") -> None:

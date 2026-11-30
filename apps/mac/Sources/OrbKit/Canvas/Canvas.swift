@@ -91,9 +91,8 @@ public enum CanvasEvent: Equatable, Sendable {
     case add(Annotation, opID: String, at: Date)
     /// Ids, "last" or "all".
     case erase([String])
-    /// The card's diagram becomes `spec`: the writer's first answer, or a revision of it. `paper` is where the laid-out
-    /// card ended up, inside its screen; the anchor moves there so every layout of it agrees.
-    case revise(String, spec: DiagramSpec, paper: CGRect? = nil)
+    /// The card's diagram becomes `spec`: the writer's first answer, or a revision of it.
+    case revise(String, spec: DiagramSpec)
     case reveal(String, upTo: Int)
     case undo(at: Date)
     /// A card whose writer failed goes, with nothing to undo.
@@ -133,11 +132,8 @@ public enum Canvas {
             s.annotations.removeAll { ids.contains($0.id) }
             s.record(Edit(what: "erase " + (named.contains("all") ? "all" : ids.joined(separator: ", ")),
                           undo: [.restore(gone)]))
-        case .revise(let id, let spec, let paper):
+        case .revise(let id, let spec):
             guard let i = s.annotations.firstIndex(where: { $0.id == id }), let card = s.annotations[i].card else { return s }
-            if let paper, case .screen(let display, _, let frame) = s.annotations[i].anchor {
-                s.annotations[i].anchor = .screen(displayID: display, rects: [paper], frameID: frame)
-            }
             var next = card.drawing(spec)
             if card.spec != nil {
                 next.revealed = next.beats.count

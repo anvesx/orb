@@ -336,7 +336,8 @@ the paper. The app samples (`ScreenFrame.luma(ring:)`); OrbKit decides.
 - The paper is placed with the title the moment `explain` arrives, at a size estimated from the beat count (3 beats:
   360 × 240 pt; each more beat + 60 pt on the long side), and grows or shrinks (0.3 s) when the spec is laid out.
   It grows around its centre but never past `CalmSpace.inner`: a card at an edge that grew used to leave the screen.
-  The app then moves the card's anchor to that final paper (`revise` carries it), so every later layout agrees.
+  The anchor stays where it was placed (the renderer redraws a card whose anchor moves); every layout of the card,
+  the ink, the beat timing and a mark on one of its nodes, uses the same anchor and room, so they agree.
 - `explain`'s `size`: `normal` (above), `large` (two thirds of the inner screen; the diagram may scale to 1.6) or
   `full` (all of it; up to 2.2), for when the person asks for a big or full-screen diagram.
 

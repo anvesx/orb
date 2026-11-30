@@ -522,13 +522,24 @@ def test_back_after_a_drop_mid_turn_orb_asks_the_person_to_say_it_again(monkeypa
     Back after a drop with the person's turn unanswered, orb says so and asks again; between turns it says nothing."""
     session, bench = gemini_call(monkeypatch)
     link = session.kwargs["llm"].on_link
-    link("reconnecting")
-    link("recovered")  # nobody was speaking: a quiet reconnect
-    assert getattr(session, "replies", []) == []
-    assert [d["code"] for k, d in bench.sent if k == "status"] == ["model_reconnecting", "model_recovered"]
+    drop = llm.RealtimeModelError(timestamp=0.0, label="gemini", error=Exception("1006 abnormal closure"),
+                                  recoverable=True)
+
+    def statuses():
+        return [d["code"] for k, d in bench.sent if k == "status"]
+
     session.fire("user_state_changed", NS(new_state="speaking", created_at=10.0))
+    link("reconnecting")
+    link("recovered")  # a planned restart (GoAway, new tools): no drop came first, nothing to say
+    assert statuses() == [] and getattr(session, "replies", []) == []
+    session.fire("error", type("Ev", (), {"error": drop})())
     link("reconnecting")
     link("recovered")
     (asked,) = session.replies
-    assert "say it again" in asked
+    assert "say it again" in asked and statuses() == ["model_reconnecting", "model_recovered"]
     assert [d["code"] for k, d in bench.sent if k == "failure"] == ["words_lost"]
+    session.fire("agent_state_changed", NS(new_state="speaking"))  # orb answered: the turn is over
+    session.fire("error", type("Ev", (), {"error": drop})())
+    link("reconnecting")
+    link("recovered")  # a drop between turns: said as reconnecting, no ask
+    assert len(session.replies) == 1 and statuses()[-2:] == ["model_reconnecting", "model_recovered"]

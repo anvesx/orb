@@ -304,3 +304,23 @@ struct FakeGrounder: Grounder {
         #expect(ScreenMap.rect(accessibility: CGRect(x: 10, y: 20, width: 30, height: 40), mainHeight: 982) == CGRect(x: 10, y: 922, width: 30, height: 40))
     }
 }
+
+@Suite struct CardPartTests {
+    /// A mark on a card's node must land where the node is drawn: the card is kept inside the screen, so its layout
+    /// is not centred on the anchor any more when the anchor is at an edge.
+    @Test func aNodeIsFoundWhereTheCardDrawsIt() throws {
+        let nodes = (1...8).map { DiagramSpec.Node(id: "n\($0)", label: $0 == 8 ? "Database" : "Service \($0)") }
+        let spec = DiagramSpec(layout: .grid, nodes: nodes, edges: [], beats: [.init(reveals: nodes.map(\.id))])
+        var card = Card(title: "Services", body: .diagram(spec), beats: [Beat(cue: "all", reveals: nodes.map(\.id))])
+        card.revealed = 1
+        let screen = CGRect(x: 0, y: 0, width: 1200, height: 720)
+        let anchor = Anchor.screen(displayID: 1, rects: [CGRect(x: 24, y: 300, width: 360, height: 240)], frameID: 1)
+        var canvas = CanvasState()
+        canvas.annotations = [Annotation(id: "c1", kind: .card(card), anchor: anchor)]
+        let within = CalmSpace.inner(screen)
+        let found = try #require(canvas.cardPart("Database", within: { _ in within }))
+        let drawn = try #require(card.layout(on: anchor.bounds, within: within)?.diagram.nodes.first { $0.id == "n8" })
+        #expect(found.bounds == drawn.frame)
+        #expect(within.contains(found.bounds))
+    }
+}

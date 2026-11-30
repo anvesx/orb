@@ -405,10 +405,17 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
         live: dict = {}  # the session and its clock, once they exist
 
         def on_link(state: str) -> None:
+            # a planned restart (Google's GoAway, new tools or instructions) reconnects too, with nothing lost and
+            # nothing to say; a drop comes first as a recoverable error
+            if not live.get("dropped"):
+                return
             failures.status(bench, "model_reconnecting" if state == "reconnecting" else "model_recovered")
+            if state != "recovered":
+                return
+            live["dropped"] = False
             clock = live.get("clock")
             # a drop while the person spoke lost their words: no turn formed, and the call went quiet (2026-11-30)
-            if state == "recovered" and clock and clock.started is not None and clock.first_audio is None:
+            if clock and clock.started is not None and clock.first_audio is None:
                 failures.send(bench, "words_lost")
                 live["session"].generate_reply(instructions=WORDS_LOST)
 
@@ -458,6 +465,8 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
         err = getattr(ev, "error", ev)
         log.error("Gemini Live error", extra={"session": sid, "recoverable": getattr(err, "recoverable", None),
                                               "error": str(getattr(err, "error", err))})
+        if getattr(err, "recoverable", False):  # the plugin reconnects next: on_link says so
+            live["dropped"] = True
 
     end_on_close(ctx, session, bench, sid)  # an error the plugin can't retry closes the session
 

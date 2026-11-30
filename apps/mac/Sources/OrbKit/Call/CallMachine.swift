@@ -23,6 +23,9 @@ public struct CallState: Equatable, Sendable {
     public var agentGone = false
     /// The person's turn ended and orb is thinking: the reply timer runs.
     public var awaitingReply = false
+    /// The person spoke since orb last did; when the agent leaves then, their words are lost with it.
+    public var heardYou = false
+    public var lostTurn = false
     public var warning: String?
     /// What went wrong, with what to say and do (docs/design/failures.md): kept on screen after a fatal one ends the
     /// call, shown for a moment while a degraded one lets it go on.
@@ -114,12 +117,15 @@ public enum CallMachine {
             s.agentJoined = true
             let turn = CallEffect.turn(s.handsFree ? .free : .hold)
             guard s.agentGone else { return (s, [.cancelAgentJoinTimer, turn]) }
-            // back after it left: a fresh process that never heard the person's last words
             s.agentGone = false
+            guard s.lostTurn else { return (s, [.cancelAgentGoneTimer, turn]) }  // nobody was mid-turn: back quietly
+            // back after it left mid-turn: a fresh process that never heard the person's last words
+            s.lostTurn = false
             s.failure = .named("words_lost")
             return (s, [.cancelAgentGoneTimer, turn, .announce(.named("words_lost")), .startFailureTimer])
         case (.live, .agentState(let a)):
             s.agent = a
+            if a == .speaking { s.heardYou = false }
             var reply: [CallEffect] = []
             if a == .thinking, !s.awaitingReply { s.awaitingReply = true; reply = [.startReplyTimer] }
             if a != .thinking, s.awaitingReply { s.awaitingReply = false; reply = [.cancelReplyTimer] }
@@ -131,6 +137,7 @@ public enum CallMachine {
             guard s.agentJoined else { return (s, []) }
             s.agentJoined = false
             s.agentGone = true
+            s.lostTurn = s.awaitingReply || s.heardYou
             s.agent = nil
             let waiting = s.awaitingReply
             s.awaitingReply = false
@@ -145,6 +152,7 @@ public enum CallMachine {
             s.failure = .named("no_reply")
             return (s, [.announce(.named("no_reply")), .startFailureTimer])
         case (.preparing, .failure(let f)), (.connecting, .failure(let f)):  // the call could not start
+            guard f.fatal else { return (s, []) }
             var ended = CallState()
             ended.failure = f
             return (ended, s.phase == .connecting ? [.disconnect, .announce(f)] : [.announce(f)])
@@ -163,6 +171,7 @@ public enum CallMachine {
             if code == "model_recovered" { s.reconnecting = false }
             return (s, [])
         case (.live, .youSpeaking):
+            s.heardYou = true
             return (s, [.restartIdleTimer])
         case (.live, .idleTimeout):
             let busy = s.keyDown || (s.micOn && !s.handsFree) || s.agent == .speaking || s.agent == .thinking

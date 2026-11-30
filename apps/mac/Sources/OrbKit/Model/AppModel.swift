@@ -405,6 +405,9 @@ public final class AppModel {
         return .explaining(id: id, beats: cues.count)
     }
 
+    /// The room card `a` may use: its display less the margins (CalmSpace.inner), as the renderer uses it.
+    func cardRoom(_ a: Annotation) -> CGRect? { cardDisplays[a.id].map(CalmSpace.inner) }
+
     /// The paper of card `id`: the calmest place on the display, near the newest mark.
     func place(_ id: String, beats: Int, size: Card.Size = .normal, in room: ScreenRoom) -> Anchor {
         let marks = canvas.annotations.filter { $0.card == nil && $0.anchor.displayID == room.displayID }
@@ -432,11 +435,7 @@ public final class AppModel {
         let card = Card(title: op.title ?? "", body: .diagram(fixed), beats: fixed.beats.map { Beat(cue: "", reveals: $0.reveals) })
         let at = op.atWord ?? 0
         let starts = op.beatWords ?? []
-        var anchor = place(op.opId, beats: count, in: room)
-        if let paper = card.layout(on: anchor.bounds, within: CalmSpace.inner(room.grid.bounds))?.paper {
-            anchor = .screen(displayID: room.displayID, rects: [paper], frameID: room.frameID)
-        }
-        let annotation = Annotation(id: op.opId, kind: .card(card), anchor: anchor)
+        let annotation = Annotation(id: op.opId, kind: .card(card), anchor: place(op.opId, beats: count, in: room))
         gated(.hold(reply: reply, [Held(at: at, item: .add(annotation, opID: op.opId))] + (0..<count).map { k in
             Held(at: max(at, k < starts.count ? starts[k] : at), item: .reveal(card: op.opId, upTo: k + 1))
         }))
@@ -544,10 +543,10 @@ public final class AppModel {
             "model": .name(sketched.model), "nodes": .int(spec.nodes.count), "edges": .int(spec.edges.count),
             "repaired": .name("\(sketched.repaired || spec != sketched.spec)"), "revise": .name("\(revising)"),
         ])
-        let within = cardDisplays[id].map(CalmSpace.inner)
+        // the anchor stays: the renderer redraws a card whose anchor moves. Every layout of the card (the ink, these
+        // beats, a mark on its node) uses the same anchor and room, so they agree
         let (layout, msLayout) = Telemetry.draw.interval("sketch.layout") {
-            let first = drawn.layout(on: annotation.anchor.bounds, within: within)!
-            return drawn.layout(on: first.paper, within: within)!  // as every later layout sees it, on its final paper
+            drawn.layout(on: annotation.anchor.bounds, within: cardRoom(annotation))!
         }
         Telemetry.draw.event("draw.layout", [
             "id": .name(id), "template": .name(layout.diagram.layout.rawValue), "asked": .name(spec.layout.rawValue),
@@ -556,7 +555,7 @@ public final class AppModel {
             "problems": .int(layout.problems.count), "first_problem": .name(layout.problems.first.map { "\($0)" } ?? ""),
             "paper": .name("\(Int(layout.paper.minX)),\(Int(layout.paper.minY)) \(Int(layout.paper.width))x\(Int(layout.paper.height))"),
         ])
-        draw(.revise(id, spec: spec, paper: layout.paper))
+        draw(.revise(id, spec: spec))
         if revising {
             let (before, after) = (Set(card.spec?.parts ?? []), Set(spec.parts))
             Telemetry.draw.event("draw.revise", ["id": .name(id), "added": .int(after.subtracting(before).count),
@@ -569,7 +568,7 @@ public final class AppModel {
 
     /// The node of a card on the screen, else wherever the screen's grounders find it.
     func ground(_ target: Target, on screen: ScreenService) async -> Grounded {
-        if let anchor = canvas.cardPart(target.what) { return .found(anchor: anchor, by: .card, matches: 1, confidence: nil) }
+        if let anchor = canvas.cardPart(target.what, within: cardRoom) { return .found(anchor: anchor, by: .card, matches: 1, confidence: nil) }
         return await screen.ground(target)
     }
 

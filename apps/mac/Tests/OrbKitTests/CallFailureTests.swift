@@ -15,6 +15,12 @@ import Testing
         #expect(run([.talkDown], from: s).0.failure == nil)  // the next call starts clean
     }
 
+    @Test func onlyAFatalFailureEndsACallThatIsConnecting() {
+        let connecting = run([.talkDown, .prepared(token)]).0
+        #expect(run([.failure(.named("words_lost"))], from: connecting).0.phase == .connecting)
+        #expect(run([.failure(.named("quota"))], from: connecting).0.phase == .idle)
+    }
+
     @Test func aFailureCanBeDismissed() {
         let ended = run([.failure(.named("quota"))], from: live).0
         #expect(run([.failureDismissed], from: ended).0.failure == nil)
@@ -42,11 +48,13 @@ import Testing
     /// The agent's process can crash (a native crash, 2026-11-30); LiveKit sends the job again within a second or so,
     /// to a fresh process that never heard the person's last words.
     @Test func anAgentThatLeavesHasAMomentToComeBackThenTheCallEnds() {
-        let (gone, fx) = run([.agentLeft], from: live)
+        let (gone, fx) = run([.agentLeft], from: run([.youSpeaking], from: live).0)  // it left while the person talked
         #expect(gone.phase == .live && !gone.agentJoined && fx == [.startAgentGoneTimer])
         let (back, fx2) = run([.agentJoined], from: gone)
         #expect(back.agentJoined && back.failure?.code == "words_lost")
         #expect(fx2.contains(.cancelAgentGoneTimer) && fx2.contains(.announce(.named("words_lost"))))
+        let (quiet, fx4) = run([.agentLeft, .agentJoined], from: run([.agentState(.speaking), .agentState(.listening)], from: live).0)
+        #expect(quiet.agentJoined && quiet.failure == nil && !fx4.contains(.announce(.named("words_lost"))))  // nobody mid-turn
         let (ended, fx3) = run([.agentGoneTimeout], from: gone)
         #expect(ended.phase == .idle && ended.failure?.code == "agent_left" && fx3 == [.disconnect, .announce(.named("agent_left"))])
         #expect(run([.agentGoneTimeout], from: back).0.phase == .live)  // late: it came back

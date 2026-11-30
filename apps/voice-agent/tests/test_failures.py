@@ -42,6 +42,23 @@ def test_an_error_becomes_the_failure_the_person_can_act_on(kind, text, code):
     assert failures.classify(err(kind, text)) == code
 
 
+def test_the_wrappers_timestamp_is_not_read_as_a_close_code():
+    """A LiveKit error's text holds its timestamp: 1764501007.25 read as "1007" said "conversation too long"."""
+    from livekit.agents import llm
+    e = llm.RealtimeModelError(timestamp=1764501007.25, label="g", error=Exception("boom"), recoverable=False)
+    assert failures.classify(e) == "model_lost"
+    e = llm.RealtimeModelError(timestamp=1764501008.5, label="g", error=Exception("boom"), recoverable=False)
+    assert failures.classify(e) == "model_lost"
+
+
+@pytest.mark.parametrize("text", ["404 Not Found: there is no session web-1", "429 rate limit of the brain"])
+def test_a_brain_error_is_the_brain_not_a_gemini_setting(text):
+    """In the orb and voice core modes the brain may be the agent service or Claude: "Gemini's limit" or "pick
+    another voice model" would be wrong words."""
+    assert failures.classify(err("llm_error", text)) == "brain_failed"
+    assert failures.classify(err("llm_error", "Cannot connect to host x")) == "network_lost"
+
+
 def test_a_failure_goes_to_the_app_with_its_words_and_a_detail_without_the_key():
     sent = []
     bench = NS(send=lambda kind, **data: sent.append((kind, data)))
