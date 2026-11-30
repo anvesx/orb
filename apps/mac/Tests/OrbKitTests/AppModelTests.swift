@@ -107,6 +107,39 @@ func waitFor(_ ok: () -> Bool) async {
                         makeAPI: { [api] _ in api })
     }
 
+    /// docs/design/file-reading.md: the app answers the file tools in every call; off says so, on reads and shows it.
+    @Test func theFileToolsAreAnsweredOnlyWhenThePersonTurnedThemOn() async throws {
+        let home = try TempHome()
+        defer { home.remove() }
+        let off = model()
+        off.talkDown()
+        await waitFor { transport.served[FileOps.method] != nil }
+        let refused = await transport.served[FileOps.method]!(#"{"op":"read","path":"~/Desktop/notes.md"}"#)
+        #expect(refused == FileOps.refusal(.off))
+        #expect(off.settings.config.files == nil)
+
+        var settings = Settings()
+        settings.files = true
+        settings.fileRoots = [home.root.path]
+        let other = FakeTransport()
+        let on = AppModel(transport: other, screen: screen, settings: settings, microphone: { true }, makeAPI: { [api] _ in api })
+        #expect(on.settings.config.files == true)
+        on.talkDown()
+        await waitFor { other.served[FileOps.method] != nil }
+        let read = await other.served[FileOps.method]!(#"{"op":"read","path":"\#(home.path("Desktop/notes.md"))"}"#)
+        #expect(read.contains("Call the bank"))
+        #expect(on.reading == "notes.md" && on.events.contains { $0.hasSuffix("read " + home.path("Desktop/notes.md")) })
+        let secret = await other.served[FileOps.method]!(#"{"op":"read","path":"~/.ssh/id_rsa"}"#)
+        #expect(secret.contains(#""code":"private""#))
+    }
+
+    @Test func settingsSavedBeforeFileReadingStillLoad() throws {
+        let old = #"{"serviceURL":"http://127.0.0.1:8100","screen":true,"webSearch":false}"#
+        let s = try JSONDecoder().decode(Settings.self, from: Data(old.utf8))
+        #expect(!s.files && s.fileRoots.isEmpty && s.filePrivate.isEmpty && s.filePages == FileOps.pagesPerCall)
+        #expect(!s.webSearch)
+    }
+
     @Test func aPressMakesASessionJoinsAndOpensTheMic() async {
         let m = model()
         m.talkDown()
@@ -205,7 +238,7 @@ func waitFor(_ ok: () -> Bool) async {
     @Test func withTheScreenOffNothingIsSharedAndTheToolsSaySo() async {
         let m = model(screenOn: false)
         m.talkDown()
-        await waitFor { transport.served.count == 2 }
+        await waitFor { transport.served[CanvasOp.method] != nil }
         #expect(transport.screens == 0 && screen.fed.isEmpty)
         #expect(await transport.served[ScreenRPC.read]!("{}").contains("turned off screen sharing"))
         #expect(await transport.served[CanvasOp.method]!(#"{"v":2,"op":"undo","opId":"x"}"#).contains("turned off screen sharing"))
@@ -222,7 +255,7 @@ func waitFor(_ ok: () -> Bool) async {
     @Test func marksGoWhenYouTalkButNotOnOrbsOwnEcho() async {
         let m = model()
         m.talkDown()
-        await waitFor { transport.served.count == 2 }
+        await waitFor { transport.served[CanvasOp.method] != nil }
         _ = await transport.served[CanvasOp.method]!(#"{"v":2,"op":"mark","opId":"a1","target":"robot","kind":"visual","style":"circle"}"#)
         #expect(m.canvas.annotations.count == 1)
         transport.continuation?.yield(.agentState(.speaking))
@@ -277,7 +310,7 @@ func waitFor(_ ok: () -> Bool) async {
         let m = AppModel(transport: transport, screen: screen, settings: settings, microphone: { true },
                          makeAPI: { [api] _ in api })
         m.talkDown()
-        await waitFor { transport.served.count == 2 && m.call.phase == .live && m.canSketch != nil }
+        await waitFor { transport.served[CanvasOp.method] != nil && m.call.phase == .live && m.canSketch != nil }
         return m
     }
 

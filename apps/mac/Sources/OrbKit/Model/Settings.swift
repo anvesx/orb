@@ -36,6 +36,15 @@ public struct Settings: Codable, Equatable, Sendable {
     public var doubleTapOption = true
     /// Say a failure out loud with the Mac's voice, as well as show it (docs/design/failures.md).
     public var speakFailures = true
+    /// orb may read files (docs/design/file-reading.md): off until the person turns it on, knowing the text goes to
+    /// the voice model.
+    public var files = false
+    /// Where orb may read; empty is the home folder and /Volumes.
+    public var fileRoots: [String] = []
+    /// Paths the person made private, on top of the built-in ones.
+    public var filePrivate: [String] = []
+    /// Pages orb may read in one call.
+    public var filePages = FileOps.pagesPerCall
 
     public init() {}
 
@@ -58,6 +67,10 @@ public struct Settings: Codable, Equatable, Sendable {
         idleMinutes = try c.decodeIfPresent(Double.self, forKey: .idleMinutes) ?? d.idleMinutes
         doubleTapOption = try c.decodeIfPresent(Bool.self, forKey: .doubleTapOption) ?? d.doubleTapOption
         speakFailures = try c.decodeIfPresent(Bool.self, forKey: .speakFailures) ?? d.speakFailures
+        files = try c.decodeIfPresent(Bool.self, forKey: .files) ?? d.files
+        fileRoots = try c.decodeIfPresent([String].self, forKey: .fileRoots) ?? d.fileRoots
+        filePrivate = try c.decodeIfPresent([String].self, forKey: .filePrivate) ?? d.filePrivate
+        filePages = try c.decodeIfPresent(Int.self, forKey: .filePages) ?? d.filePages
     }
 
     enum OldKeys: String, CodingKey { case geminiModel, geminiVoice }
@@ -78,7 +91,7 @@ public struct Settings: Codable, Equatable, Sendable {
         // the voice core has its own brain: the realtime model, personas and search are the live engine's
         engine == .live
             ? SessionConfig(geminiModel: voiceModel, geminiVoice: voice, geminiPersonas: personas,
-                            geminiSearch: webSearch, geminiScreen: screen)
+                            geminiSearch: webSearch, geminiScreen: screen, files: files ? true : nil)
             : SessionConfig(voiceMode: engine.mode, geminiVoice: voice, geminiScreen: screen, brain: brain)
     }
 }

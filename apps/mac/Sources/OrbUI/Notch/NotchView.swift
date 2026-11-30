@@ -227,6 +227,9 @@ struct SensesRow: View {
         HStack(spacing: 6) {
             screen
             if model.settings.webSearch, model.settings.engine == .live { Sense(icon: "globe", text: "Search", live: false) }
+            if model.settings.files, model.settings.engine == .live {
+                Sense(icon: "doc.text", text: model.reading.map { "Read \($0)" } ?? "Files", live: model.reading != nil)
+            }
         }
     }
 

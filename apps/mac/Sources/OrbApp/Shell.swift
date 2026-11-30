@@ -40,6 +40,7 @@ final class Shell {
         companion = CompanionOverlay(model: model)
         optionTap = OptionTap(model: model)
         setUpStatusItem()
+        FilesCheck.runIfWanted()
         KeyboardShortcuts.onKeyDown(for: .talk) { [weak self] in self?.model.talkDown() }
         KeyboardShortcuts.onKeyUp(for: .talk) { [weak self] in self?.model.talkUp() }
         KeyboardShortcuts.onKeyDown(for: .panel) { [weak self] in self?.notch.toggleSettings() }

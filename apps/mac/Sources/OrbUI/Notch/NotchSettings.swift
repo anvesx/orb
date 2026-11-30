@@ -268,6 +268,9 @@ struct VoicePage: View {
                               isOn: $model.settings.personas, accent: accent)
                     ToggleRow(title: "Google Search", detail: "orb may look up facts that change over time.",
                               isOn: $model.settings.webSearch, accent: accent)
+                    ToggleRow(title: "Read files",
+                              detail: "orb may read files anywhere on this Mac when you ask, and sends their text to the voice model. Messages, mail, chats, keys and passwords stay private.",
+                              isOn: $model.settings.files, accent: accent)
                 }
             }
         }
