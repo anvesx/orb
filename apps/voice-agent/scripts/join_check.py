@@ -1,6 +1,6 @@
 """Joins a voice call the way the app does and checks the worker comes up and answers, with no voice.
 
-    python scripts/join_check.py [--mode cascade] [--agent http://127.0.0.1:8100] [--say "What is two plus two?"]
+    python scripts/join_check.py [--mode cascade] [--agent http://127.0.0.1:8100] [--say "What is two plus two?" [--say ...]]
         [--screen] [--expect-tool explain --max-silence 3] [--fault no_key --expect-failure key_missing]
 
 It makes a session with the voice mode, takes a room token from the agent service, joins as a person, and waits for
@@ -34,16 +34,21 @@ BENCH = "orb.bench"
 SCREEN_TEXT = "Terminal: orb voice worker log. 18:42 user words: What is two plus two? Gemini words: Four."
 
 
-async def speak(room: rtc.Room, text: str) -> None:
-    """Publishes a microphone track and plays `text` into it at real time, then a short silence (the app's tail)."""
+async def open_mic(room: rtc.Room) -> rtc.AudioSource:
+    """One microphone track for the whole call, as the app has."""
+    source = rtc.AudioSource(RATE, 1)
+    track = rtc.LocalAudioTrack.create_audio_track("mic", source)
+    await room.local_participant.publish_track(track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+    return source
+
+
+async def speak(source: rtc.AudioSource, text: str) -> None:
+    """Plays `text` into the microphone at real time, then a short silence (the app's tail)."""
     with tempfile.TemporaryDirectory() as d:
         path = Path(d) / "say.wav"
         subprocess.run(["say", "-o", str(path), f"--data-format=LEI16@{RATE}", text], check=True)
         with wave.open(str(path)) as w:
             pcm = w.readframes(w.getnframes())
-    source = rtc.AudioSource(RATE, 1)
-    track = rtc.LocalAudioTrack.create_audio_track("mic", source)
-    await room.local_participant.publish_track(track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
     step = RATE // 50 * 2
     for i in range(0, len(pcm), step):
         chunk = pcm[i:i + step].ljust(step, b"\0")
@@ -52,6 +57,22 @@ async def speak(room: rtc.Room, text: str) -> None:
     for _ in range(15):  # the app keeps the mic open 300 ms after the release
         await source.capture_frame(rtc.AudioFrame(b"\0" * step, RATE, 1, step // 2))
     await source.wait_for_playout()
+
+
+async def share_screen(room: rtc.Room) -> asyncio.Task:
+    """Publishes a still "screen" the way the app shares one, a frame every half second, until cancelled."""
+    w, h = 640, 400
+    source = rtc.VideoSource(w, h)
+    track = rtc.LocalVideoTrack.create_video_track("screen", source)
+    await room.local_participant.publish_track(track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_SCREENSHARE))
+    still = rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, bytes([30, 30, 34, 255]) * (w * h))
+
+    async def run():
+        while True:
+            source.capture_frame(still)
+            await asyncio.sleep(0.5)
+
+    return asyncio.create_task(run())
 
 
 class Call:
@@ -102,8 +123,9 @@ def play_the_app(room: rtc.Room, call: Call) -> None:
     room.local_participant.register_rpc_method("orb.canvas", canvas)
 
 
-async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen: bool = False, tool: str = "",
-                max_silence: float = 3.0, fault: str = "", expect_failure: str = "", personas: bool = False, search: bool = False) -> int:
+async def check(agent_url: str, mode: str, timeout: float, say: list[str] = (), screen: bool = False, tool: str = "",
+                max_silence: float = 3.0, fault: str = "", expect_failure: str = "", personas: bool = False, search: bool = False,
+                video: bool = False) -> int:
     config = {"voice_mode": mode, "gemini_screen": screen, "gemini_personas": personas, "gemini_search": search}
     async with httpx.AsyncClient(base_url=agent_url, timeout=15) as http:
         sid = (await http.post("/v1/sessions", json={"topic": "Open discussion", "config": config})).json()["id"]
@@ -123,10 +145,12 @@ async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen
     room.on("participant_disconnected", lambda p: call.gone.set() if p is call.agent else None)
     room.on("disconnected", lambda reason: call.gone.set())
     room.on("data_received", data)
+    room.on("local_track_subscribed", lambda track: print(f"the agent subscribed to our {track.kind} track"))
     t0 = time.perf_counter()
     await room.connect(t["url"], t["token"])
     if screen:
         play_the_app(room, call)
+    sharing = None
     if fault:
         await room.local_participant.set_attributes({"orb.fault": fault})
     for p in room.remote_participants.values():
@@ -138,6 +162,9 @@ async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen
         while call.state != "listening" and time.perf_counter() - t0 < timeout:
             await asyncio.sleep(0.2)
         print(f"agent joined; state {call.state!r} after {time.perf_counter() - t0:.1f} s")
+        if video:  # once the agent is in: a track published before it joined was not subscribed
+            sharing = await share_screen(room)
+            await asyncio.sleep(1.5)
         if call.state != "listening":
             print("FAIL: the agent never reached listening")
             return 1
@@ -145,8 +172,12 @@ async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen
             answer = await room.local_participant.perform_rpc(destination_identity=call.agent.identity,
                                                               method="orb.turn", payload='{"turn":"hold"}')
             print(f"orb.turn answered {answer!r}")
-        if say:
-            await speak(room, say)
+        mic = await open_mic(room) if say else None
+        for k, sentence in enumerate(say):
+            if k and mode == "cascade":
+                await room.local_participant.perform_rpc(destination_identity=call.agent.identity,
+                                                         method="orb.turn", payload='{"turn":"hold"}')
+            await speak(mic, sentence)
             released = time.perf_counter()
             if mode == "cascade":
                 await room.local_participant.perform_rpc(destination_identity=call.agent.identity,
@@ -159,6 +190,10 @@ async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen
                 print(f"FAIL: orb did not speak within 15 s of the release (state {call.state!r})")
                 return 1
             print(f"orb spoke {time.perf_counter() - released:.2f} s after the release")
+            spoke = time.perf_counter()
+            while call.state == "speaking" and time.perf_counter() - spoke < 30:  # the whole reply, and its usage
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1.0)
         await asyncio.sleep(2)
         if call.agent.identity not in room.remote_participants:
             print("FAIL: the agent left the room")
@@ -169,6 +204,8 @@ async def check(agent_url: str, mode: str, timeout: float, say: str = "", screen
         print(f"FAIL: no voice agent joined within {timeout:.0f} s (see data/logs/voice.log)")
         return 1
     finally:
+        if sharing:
+            sharing.cancel()
         await room.disconnect()
 
 
@@ -226,7 +263,7 @@ def main() -> None:
     p.add_argument("--mode", default="cascade")
     p.add_argument("--agent", default="http://127.0.0.1:8100")
     p.add_argument("--timeout", type=float, default=25)
-    p.add_argument("--say", default="")
+    p.add_argument("--say", action="append", default=[], help="a sentence to speak; give it again for more turns")
     p.add_argument("--screen", action="store_true", help="share the screen; this script answers as the app")
     p.add_argument("--expect-tool", default="", help="a canvas op that must follow --say (needs --screen)")
     p.add_argument("--max-silence", type=float, default=3.0)
@@ -234,9 +271,10 @@ def main() -> None:
     p.add_argument("--expect-failure", default="", help="the failure code the call must end with")
     p.add_argument("--personas", action="store_true", help="Gemini Live asks for orb's persona note each turn")
     p.add_argument("--search", action="store_true", help="Gemini Live may search Google")
+    p.add_argument("--video", action="store_true", help="share a still screen track, as the app does (needs --screen)")
     a = p.parse_args()
-    sys.exit(asyncio.run(check(a.agent, a.mode, a.timeout, a.say, a.screen or bool(a.expect_tool), a.expect_tool,
-                               a.max_silence, a.fault, a.expect_failure, a.personas, a.search)))
+    sys.exit(asyncio.run(check(a.agent, a.mode, a.timeout, a.say, a.screen or bool(a.expect_tool) or a.video,
+                               a.expect_tool, a.max_silence, a.fault, a.expect_failure, a.personas, a.search, a.video)))
 
 
 if __name__ == "__main__":
