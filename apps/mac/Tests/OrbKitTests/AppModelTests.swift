@@ -140,6 +140,16 @@ func waitFor(_ ok: () -> Bool) async {
         #expect(!s.webSearch)
     }
 
+    /// The agent service learns the switch from the call's config: without it the worker gives Gemini no file tools.
+    @Test func theCallsConfigCarriesTheFileSwitch() throws {
+        var s = Settings()
+        s.files = true
+        let body = String(decoding: try JSONEncoder().encode(s.config), as: UTF8.self)
+        #expect(body.contains(#""files":true"#))
+        s.files = false
+        #expect(!String(decoding: try JSONEncoder().encode(s.config), as: UTF8.self).contains("files"))
+    }
+
     @Test func aPressMakesASessionJoinsAndOpensTheMic() async {
         let m = model()
         m.talkDown()
