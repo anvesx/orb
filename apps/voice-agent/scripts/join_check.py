@@ -11,7 +11,7 @@ key held: "hold", the audio, the release ("end"), and it waits for orb to speak 
 With --screen the session shares the screen and this script plays the app: it answers the worker's screen read and
 canvas RPCs, so the drawing tools run. --expect-tool waits for that canvas op after the sentence and fails when orb
 stays quiet longer than --max-silence seconds after it. --fault asks a worker started with ORB_FAULTS=1 to break the
-call that way (orb_voice/faults.py); --expect-failure waits for that failure on the bench channel and for the room to
+call that way (orb_voice/faults.py, a data message on orb.fault); --expect-failure waits for that failure on the bench channel and for the room to
 end. Run it after changing the worker, before a live call: a worker that crashes or stays silent shows up here."""
 from __future__ import annotations
 
@@ -151,8 +151,12 @@ async def check(agent_url: str, mode: str, timeout: float, say: list[str] = (), 
     if screen:
         play_the_app(room, call)
     sharing = None
-    if fault:
-        await room.local_participant.set_attributes({"orb.fault": fault})
+    if fault:  # until the agent is in: data is not kept for a late joiner
+        async def name_the_fault():
+            for _ in range(150):
+                await room.local_participant.publish_data(fault, reliable=True, topic="orb.fault")
+                await asyncio.sleep(0.2)
+        naming = asyncio.create_task(name_the_fault())
     for p in room.remote_participants.values():
         call.seen(p)
     try:
@@ -204,6 +208,8 @@ async def check(agent_url: str, mode: str, timeout: float, say: list[str] = (), 
         print(f"FAIL: no voice agent joined within {timeout:.0f} s (see data/logs/voice.log)")
         return 1
     finally:
+        if fault:
+            naming.cancel()
         if sharing:
             sharing.cancel()
         await room.disconnect()

@@ -20,8 +20,9 @@ from pathlib import Path
 
 import httpx
 from livekit import agents, rtc
+from livekit import api as lk_api
 from livekit.agents import (NOT_GIVEN, Agent, AgentServer, AgentSession, APIConnectOptions, JobContext, JobProcess,
-                            inference, room_io, utils)
+                            inference, llm, room_io, utils)
 from livekit.agents import telemetry as lk_telemetry
 from livekit.agents import tts as lk_tts
 from livekit.agents.voice.agent_session import SessionConnectOptions, VoiceActivityVideoSampler
@@ -29,7 +30,7 @@ from livekit.plugins import silero
 
 from orb_core import gemini, telemetry
 from orb_core.rooms import session_for
-from orb_voice import cascade, gemini_live
+from orb_voice import cascade, failures, faults, gemini_live
 from orb_voice.brain import BrainLLM
 from orb_voice.providers import brain_for
 from orb_voice.providers.gemini_speech import Ears, mouth
@@ -90,6 +91,56 @@ class Bench:
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
             log.debug("bench event not sent: %s", task.exception())
+
+    async def drain(self, timeout: float) -> None:
+        """Waits for the events still on their way, such as a failure that must reach the app before the room ends."""
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=timeout)
+
+
+ENDING: set[asyncio.Task] = set()  # calls being ended by a failure
+
+
+async def end_call(ctx: JobContext, bench: Bench, sid: str, code: str, detail: str = "") -> None:
+    """Tells the app why the call ends (contracts/failures.json), then deletes the room, so the app hangs up and says
+    so: a session that died while its room lived on was a silent call for about 5 minutes (2026-11-29). It connects
+    first: a failure before the session started was sent to a room not yet connected, and lost."""
+    log.error("the call ends on a failure", extra={"session": sid, "code": code, "detail": detail[:300]})
+    await ctx.connect()
+    failures.send(bench, code, detail)
+    await bench.drain(2.0)
+    await delete_room(ctx, sid, code)
+
+
+async def delete_room(ctx: JobContext, sid: str, why: str, tries: int = 4) -> None:
+    """Deletes the room and checks that it is gone. A room made a second before may not be found yet by the API,
+    and LiveKit's own ctx.delete_room() says nothing on NOT_FOUND: the call stayed open (2026-11-30, 4 of 8 early
+    failures). Past the tries the agent leaves, so the app sees it go."""
+    t0 = time.perf_counter()
+    for attempt in range(1, tries + 1):
+        try:
+            await ctx.api.room.delete_room(lk_api.DeleteRoomRequest(room=ctx.room.name))
+        except Exception as e:  # NOT_FOUND too: the room may only now become visible to the API
+            log.info("room delete refused", extra={"session": sid, "try": attempt, "error": f"{type(e).__name__}: {e}"})
+        for _ in range(10):  # the server disconnects everyone; the agent's room sees it within a second
+            if not ctx.room.isconnected():
+                log.info("room deleted", extra={"session": sid, "tries": attempt,
+                                                "ms": round((time.perf_counter() - t0) * 1000)})
+                return
+            await asyncio.sleep(0.1)
+    log.warning("room not deleted: the agent leaves it", extra={"session": sid, "tries": tries})
+    ctx.shutdown(reason=why)
+
+
+def end_on_close(ctx: JobContext, session: AgentSession, bench: Bench, sid: str) -> None:
+    """A session that closes on an error (retries used up, or an error the plugin can't retry) ends the call."""
+    @session.on("close")
+    def _closed(ev) -> None:
+        if ev.error is None:
+            return
+        task = asyncio.create_task(end_call(ctx, bench, sid, failures.classify(ev.error), gemini_live.explain(ev.error)))
+        ENDING.add(task)
+        task.add_done_callback(ENDING.discard)
 
 
 async def ensure_session(http: httpx.AsyncClient, agent_url: str, sid: str) -> dict:
@@ -156,8 +207,15 @@ async def entry(ctx: JobContext) -> None:
         await asyncio.to_thread(telemetry.flush)
 
     ctx.add_shutdown_callback(close)
-    cfg = await ensure_session(http, s.agent_url, sid)
     bench = Bench(ctx.room)
+    await faults.read(ctx)
+    try:
+        if faults.current == "service_down":
+            raise httpx.ConnectError("fault: the agent service did not answer")
+        cfg = await ensure_session(http, s.agent_url, sid)
+    except Exception as e:  # the agent service is down: without the session there is no call to have
+        await end_call(ctx, bench, sid, "service_down", f"{type(e).__name__}: {e}")
+        return
     if cfg.get("voice_mode") == "gemini-live":
         await gemini_call(ctx, http, s, sid, cfg, bench, drains, vad)
         return
@@ -242,6 +300,7 @@ async def entry(ctx: JobContext) -> None:
 
     # a local engine loads now, while the room connects; a cloud one bills the silent call, so it is skipped
     load = None if is_cloud else asyncio.create_task(batch.load())
+    end_on_close(ctx, session, bench, sid)
     await session.start(room=ctx.room, agent=Agent(instructions="The orb agent service writes every reply."))
     stt_label = f"{stt_name}{' (cloud)' if is_cloud else ''}, interim {interim_name}"
     bench.send("session", session=sid, stt=stt_label,
@@ -339,10 +398,11 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
     instructions = gemini.with_tool_rules(instructions, cfg)
     turns = GeminiTurns(http, s.agent_url, sid, bench, s.log_text, personas=bool(cfg.get("gemini_personas")))
     try:
+        if faults.current == "no_key":
+            raise ValueError("fault: API key is required")
         session = AgentSession(llm=gemini_live.make_model(cfg, turns), **(observer(vad) if vad else {}))
     except Exception as e:  # no key in the worker's environment, or a plugin that refuses the options
-        log.error("Gemini Live did not start", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
-        bench.send("error", error=gemini_live.explain(e))
+        await end_call(ctx, bench, sid, failures.classify(e), gemini_live.explain(e))
         return
     clock = TurnClock(sid, bench, s.vad_min_silence if vad else 0.0)
     turns.clock = clock
@@ -369,7 +429,6 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
         if ev.is_final:
             turns.hear(ev.transcript)
 
-    failed = {"sent": False}
 
     @session.on("conversation_item_added")
     def _reply(ev) -> None:  # the orb agent logs its replies; in Gemini Live this is the only place
@@ -385,14 +444,16 @@ async def gemini_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, sid
         err = getattr(ev, "error", ev)
         log.error("Gemini Live error", extra={"session": sid, "recoverable": getattr(err, "recoverable", None),
                                               "error": str(getattr(err, "error", err))})
-        if getattr(err, "recoverable", False) or failed["sent"]:  # the plugin retries; one message is enough
-            return
-        failed["sent"] = True
-        bench.send("error", error=gemini_live.explain(err))
+
+    end_on_close(ctx, session, bench, sid)  # an error the plugin can't retry closes the session
 
     # with the screen on, the app's screen track is Gemini's video input (1 frame/s while the person talks, see observer)
     room_options = room_io.RoomOptions(video_input=True) if screen else NOT_GIVEN
     await session.start(room=ctx.room, agent=Agent(instructions=instructions, tools=tools), room_options=room_options)
+    if faults.current == "model_error":  # LiveKit's own path for an error the plugin can't retry
+        asyncio.get_running_loop().call_later(2.0, session._on_error, llm.RealtimeModelError(
+            timestamp=time.time(), label="fault", error=Exception("1006 None. abnormal closure [fault]"),
+            recoverable=False))
     bench.send("session", session=sid, stt="gemini (in the model)", llm=opts["model"], tts="gemini",
                voice=opts["voice"], vad="gemini server", turn="gemini server", personas=turns.personas,
                search=bool(cfg.get("gemini_search")), screen=bool(screen))
@@ -521,16 +582,19 @@ async def cascade_call(ctx: JobContext, http: httpx.AsyncClient, s: Settings, si
             session.say("Sorry, I lost that. Could you say it again?", add_to_chat_ctx=False)
 
     try:
+        if faults.current == "brain_fail":
+            opening.cancel()
+            raise RuntimeError("fault: the brain did not open")
         await asyncio.wait_for(opening, 20)
     except Exception as e:  # no Claude login on this Mac, or the CLI is missing
-        log.error("voice core: the brain did not start", extra={"session": sid, "error": f"{type(e).__name__}: {e}"})
-        bench.send("error", error=f"orb's brain ({brain_name}) did not start: {type(e).__name__}")
+        await end_call(ctx, bench, sid, "brain_failed", f"orb's brain ({brain_name}) did not start: {type(e).__name__}")
         return
     async def turn(data: rtc.RpcInvocationData) -> str:
         cascade.turn_signal(session, detector, data.payload)
         return "{}"
 
     agent = cascade.ScriptAgent(instructions, to_app, clock.drew)
+    end_on_close(ctx, session, bench, sid)
     await session.start(room=ctx.room, agent=agent)
     ctx.room.local_participant.register_rpc_method(cascade.TURN, turn)  # the room exists once the session started
     bench.send("session", session=sid, stt="gemini (transcribe)", llm=brain_name, tts="gemini",

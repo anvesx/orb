@@ -19,7 +19,7 @@ class Participant:
 
 
 class Local:
-    def __init__(self, answer=None, error=None):
+    def __init__(self, answer='{"started": true}', error=None):  # the app always answers JSON
         self.calls, self.answer, self.error = [], answer, error
 
     async def perform_rpc(self, *, destination_identity, method, payload, response_timeout):
@@ -140,7 +140,7 @@ def test_a_drawing_asks_for_words_unless_orb_is_already_speaking():
     from types import SimpleNamespace as NS
 
     async def go(state, name, **args):
-        tools = ScreenTools(Room(Local()), "s1", clock=NS(orb_state=state))
+        tools = ScreenTools(Room(Local(answer='{"started": true}')), "s1", clock=NS(orb_state=state, tool=lambda *a: None))
         out = await tool(tools, name)(**args)
         await tools.drain()
         return out.reply_required
@@ -155,7 +155,7 @@ def test_a_drawing_asks_for_words_unless_orb_is_already_speaking():
 
 def test_a_big_or_full_screen_diagram_is_asked_for_by_size():
     async def go(**size):
-        local = Local()
+        local = Local(answer='{"started": true}')
         tools = ScreenTools(Room(local), "s1")
         await tool(tools, "explain")(about="tea", title="Tea", beats=["boil", "steep"], **size)
         await tools.drain()
