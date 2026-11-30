@@ -65,9 +65,14 @@ def test_the_rules_teach_the_tags_only_when_the_screen_is_shared():
 def test_the_screen_view_gives_a_jpeg_only_when_the_screen_changed():
     from livekit import rtc
 
-    def frame(shade):
+    def frame(shade, line=False):
         w, h = 320, 200
-        return rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, bytes([shade, shade, shade, 255]) * (w * h))
+        px = bytearray(bytes([shade, shade, shade, 255]) * (w * h))
+        if line:  # one short line of new text near the bottom, like a terminal's next line
+            for y in range(180, 186):
+                for x in range(20, 120):
+                    px[(y * w + x) * 4:(y * w + x) * 4 + 3] = b"\xe6\xe6\xe6"
+        return rtc.VideoFrame(w, h, rtc.VideoBufferType.RGBA, bytes(px))
 
     async def go():
         view = cascade.ScreenView()
@@ -77,12 +82,15 @@ def test_the_screen_view_gives_a_jpeg_only_when_the_screen_changed():
         same = await view.changed()
         view.frame = frame(22)  # a cursor blink, compression noise: the same screen
         noise = await view.changed()
+        view.frame = frame(22, line=True)  # a new line of text: the old 32 x 18 pixel check missed it
+        line = await view.changed()
         view.frame = frame(200)  # another tab
         other = await view.changed()
-        return none, first, same, noise, other
+        return none, first, same, noise, line, other
 
-    none, first, same, noise, other = asyncio.run(go())
+    none, first, same, noise, line, other = asyncio.run(go())
     assert none is None and first[:2] == b"\xff\xd8" and same is None and noise is None and other[:2] == b"\xff\xd8"
+    assert line is not None
 
 
 def test_the_turn_signal_switches_who_ends_the_turn():

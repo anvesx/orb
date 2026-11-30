@@ -17,6 +17,7 @@ from livekit.agents import Agent, llm, utils
 from livekit.agents.utils import images
 from livekit.agents.voice.agent_activity import _SpeechHandleContextVar
 
+from orb_voice import screen_diff
 from orb_voice.script import Script
 
 log = logging.getLogger("orb.voice")
@@ -111,7 +112,6 @@ class ScreenView:
     brain's history)."""
 
     WIDTH = 1024
-    THRESHOLD = 6.0  # mean grey-level change of a 32 x 18 thumbnail, out of 255
 
     def __init__(self):
         self.frame: rtc.VideoFrame | None = None
@@ -143,13 +143,10 @@ class ScreenView:
 
     def _jpeg_if_new(self, frame: rtc.VideoFrame) -> bytes | None:
         rgba = frame if frame.type == rtc.VideoBufferType.RGBA else frame.convert(rtc.VideoBufferType.RGBA)
-        pixels = np.frombuffer(rgba.data, dtype=np.uint8).reshape(rgba.height, rgba.width, 4)
-        ys = np.linspace(0, rgba.height - 1, 18).astype(int)
-        xs = np.linspace(0, rgba.width - 1, 32).astype(int)
-        thumb = pixels[np.ix_(ys, xs)][..., :3].mean(axis=2)
-        if self._seen is not None and float(np.abs(thumb - self._seen).mean()) < self.THRESHOLD:
+        seen = screen_diff.blocks(np.frombuffer(rgba.data, dtype=np.uint8).reshape(rgba.height, rgba.width, 4))
+        if not screen_diff.changed(self._seen, seen):
             return None
-        self._seen = thumb
+        self._seen = seen
         size = images.ResizeOptions(width=self.WIDTH, height=round(self.WIDTH * frame.height / frame.width),
                                     strategy="scale_aspect_fit")
         return images.encode(frame, images.EncodeOptions(format="JPEG", quality=70, resize_options=size))
