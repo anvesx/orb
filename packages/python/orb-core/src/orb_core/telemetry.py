@@ -63,9 +63,18 @@ def start(service: str):
     return tracer
 
 
-def flush() -> None:
-    for p in _providers:
-        p.force_flush(timeout_millis=5000)
+def flush(budget_s: float = 5.0) -> None:
+    """Flushes every provider at once, for at most `budget_s` in all: a call's process has 10 s to end before LiveKit
+    kills it, and three flushes of 5 s one after another took up to 15 s when New Relic was slow."""
+    import threading
+
+    workers = [threading.Thread(target=p.force_flush, kwargs={"timeout_millis": int(budget_s * 1000)}, daemon=True)
+               for p in _providers]
+    for w in workers:
+        w.start()
+    deadline = time.monotonic() + budget_s
+    for w in workers:
+        w.join(max(0.0, deadline - time.monotonic()))
 
 
 CLOUD = ("opentelemetry.", "livekit.agents.telemetry.")
