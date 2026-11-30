@@ -30,7 +30,8 @@ public struct Frame: Equatable, Sendable {
     }
 }
 
-public enum GroundSource: String, Codable, Sendable { case text, element, sight }
+/// `card`: a node of a card orb drew, which the screen capture never sees (orb's windows are left out of it).
+public enum GroundSource: String, Codable, Sendable { case text, element, sight, card }
 
 /// A place a grounder found, best first by `score` (0 to 1).
 public struct Candidate: Equatable, Sendable {
@@ -125,5 +126,24 @@ public struct Grounding: Sendable {
             group.cancelAll()
             return first
         }
+    }
+}
+
+extension CanvasState {
+    /// The node on a card whose label names `what` best (exact, then prefix), among the beats on the screen.
+    /// `within` is the room a card may use on its display (CalmSpace.inner), as when it was drawn.
+    public func cardPart(_ what: String, within: (Annotation) -> CGRect? = { _ in nil }) -> Anchor? {
+        let query = ElementMatch.query(what)
+        var best: (score: Double, anchor: Anchor)?
+        for a in annotations {
+            guard let card = a.card, let layout = card.layout(on: a.anchor.bounds, within: within(a)) else { continue }
+            let shown = Set(card.beats.prefix(card.revealed).flatMap(\.reveals))
+            for node in layout.diagram.nodes where shown.contains(node.id) {
+                guard let score = ElementMatch.score(query, name: node.label.text), score >= 0.8,
+                      score > best?.score ?? 0 else { continue }
+                best = (score, .screen(displayID: a.anchor.displayID, rects: [node.frame], frameID: 0))
+            }
+        }
+        return best?.anchor
     }
 }

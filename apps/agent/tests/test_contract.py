@@ -16,6 +16,7 @@ BRAIN_AND_PAGE = {
     "PUT /v1/sessions/{sid}/config", "POST /v1/sessions/{sid}/turns", "POST /v1/sessions/{sid}/notes",
     "POST /v1/sessions/{sid}/replies",
     "GET /v1/sessions/{sid}/instructions", "GET /v1/voice/status", "POST /v1/voice/token", "POST /v1/ground",
+    "POST /v1/sketch",
 }
 LIVEKIT_PROXY = {"APIWebSocketRoute /rtc", "APIWebSocketRoute /rtc/{rest:path}", "GET /rtc/{rest:path}"}
 BENCH = {
@@ -57,7 +58,8 @@ def test_answer_fields():
     assert set(c.get("/health").json()) == {"ok", "agents", "sessions", "voice"}
     assert set(c.get("/v1/voice/status").json()) == {"url", "dev", "local", "proxy", "livekit", "worker"}
     models = c.get("/v1/models").json()
-    assert set(models) == {"gemini"}
+    assert set(models) == {"gemini", "capabilities"}
+    assert models["capabilities"] == {"locate": None, "sketch": None}
     assert set(models["gemini"]) == {"available", "only", "models", "default_model", "voices", "default_voice"}
     s = c.post("/v1/sessions", json={"topic": "Cache API answers?", "config": {"voice_mode": "gemini-live"}}).json()
     assert s["config"] == {"voice_mode": "gemini-live"} and s["sources"] == []

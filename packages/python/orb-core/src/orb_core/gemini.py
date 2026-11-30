@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import os
 
-MODES = ("orb", "gemini-live")
+MODES = ("orb", "gemini-live", "cascade")
+CLOUD_MODES = ("gemini-live", "cascade")
+# The voice core's brains (docs/design/voice-core.md): a Gemini model on the Gemini key, or "claude", the person's own
+# Claude login on this Mac (development only). The first is the default.
+BRAINS = ("gemini-3.5-flash-lite", "claude")  # no local model runs; Gemini hears (cascade: Claude thinks, Gemini speaks)
 MODELS = ("gemini-3.8-live", "gemini-3.8-live-extended-thinking")
 DEFAULT_MODEL = MODELS[0]
 VOICES = ("Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina",
@@ -20,6 +24,7 @@ KEY = "GOOGLE_API_KEY"
 
 # Added to orb's system prompt: Gemini speaks every word it writes, and no per-turn note comes (no personas).
 VOICE_RULES = """
+Your name is orb. Asked who you are, say you are orb, a voice companion on the person's Mac.
 You are speaking, not writing: answer in one to three short sentences, then let the person talk.
 Language: answer in the language of the person's latest sentence, not the first one. When they speak English, answer
 in English; when they mix Hindi or Gujarati with English, mix them the same way, in Latin letters. When they ask for a
@@ -37,16 +42,25 @@ sets your role and your job for this reply only. Never mention the note, the too
 """
 SEARCH_RULES = """
 You can search Google. Search when the person asks about a fact that changes over time (news, versions, prices, dates)
-or one that you are not sure of, and say in a few words where the fact comes from."""
+or one that you are not sure of, and say in a few words where the fact comes from. Before you search, say a few
+words first ("Let me check."), so the person does not wait in silence."""
 
 SCREEN_RULES = """
 You can see the person's screen: frames of it arrive while they talk. "This", "here" and "that" mean what is on their
 screen, near their pointer. When you need exact words (a paragraph, a number, a line of code, a name), call read_screen
-first and use its text; it also has the whole document open in the front app. To show something while you explain,
-call mark: for words, kind "text" with the words copied exactly from read_screen; for a button, menu or field, kind
-"ui"; for a picture, an icon or a part of a figure, kind "visual" with a short description. Mark first, then talk about
-it. When mark says it found nothing, tell the person in a few words and do not call mark again for the same thing with
-other words: orb already looked everywhere. When it says there are several, say which one you marked.
+first and use its text; it also has the whole document open in the front app.
+To point at something that is on the screen, call mark and talk about it while it draws. For words, kind "text" with the words
+copied exactly from read_screen; for a button, menu or field, kind "ui"; for a picture or part of a figure, kind
+"visual" with a short description. Pick the style that says what you mean: underline, box, marker, circle, strike for
+what is wrong, arrow, check or cross, number for steps, frame for an area, spotlight to dim the rest. To tie two
+things together use style "connect" with `to`.
+To explain something that is not on the screen (a flow, a structure, a comparison), call explain with 2 to 6 short
+phrases, then explain it in your own words, naturally, as a teacher would; each part draws when you say its phrase, so
+work the phrases into your sentences in order. To change a diagram call revise with its id, never explain again. Use erase and undo when the person
+asks, and erase "all" to clear the screen.
+The drawing tools answer at once and orb draws while you talk; their answer has the drawing's id for revise and
+erase. When you hear that a drawing did not work, tell the person in a few words and do not retry with other words:
+orb already looked everywhere.
 Never say coordinates. Never say that you can't see the screen before read_screen has told you so; when it says the
 screen is not shared, say that they can allow it in orb."""
 
@@ -63,8 +77,11 @@ def available() -> bool:
     return bool(os.environ.get(KEY, "").strip())
 
 
-def check(mode: str | None, model: str | None, voice: str | None, personas: bool = False) -> str | None:
+def check(mode: str | None, model: str | None, voice: str | None, personas: bool = False,
+          brain: str | None = None) -> str | None:
     """Why a session config cannot use these values, or None. Empty values mean the defaults."""
+    if brain and brain not in BRAINS:
+        return f"brain must be one of {', '.join(BRAINS)}, not {brain!r}."
     if mode and mode not in MODES:
         return f"voice_mode must be one of {', '.join(MODES)}, not {mode!r}."
     if model and model not in MODELS:

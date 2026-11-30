@@ -1,0 +1,31 @@
+{
+  "about": "What goes wrong in a voice call and what orb says about it (docs/design/failures.md). The worker sends a failure on the bench topic orb.bench as {\"type\": \"failure\", \"code\", \"severity\", \"title\", \"say\", \"actions\", \"detail\"} and a status as {\"type\": \"status\", \"code\", \"title\"}; the app finds some on its own (no agent, the agent left, no reply). fatal: the call ends; degraded: it goes on, the person repeats. title: on the screen, five words at most. say: spoken once, plain words, no codes.",
+  "version": 1,
+  "failures": [
+    {"code": "service_down", "severity": "fatal", "title": "orb's service is off", "say": "I can't reach orb's service on this Mac. Start orb again, then call me.", "actions": ["try_again"]},
+    {"code": "worker_down", "severity": "fatal", "title": "Voice is offline", "say": "My voice isn't running right now. Restart orb, then try again.", "actions": ["try_again"]},
+    {"code": "no_agent", "severity": "fatal", "title": "Couldn't join the call", "say": "I couldn't join the call. Let's try again.", "actions": ["try_again"]},
+    {"code": "agent_left", "severity": "fatal", "title": "orb left the call", "say": "My voice disconnected, so I've ended the call.", "actions": ["try_again"]},
+    {"code": "key_missing", "severity": "fatal", "title": "No Gemini key", "say": "There's no Gemini key on this Mac. You can add it in settings.", "actions": ["open_settings"]},
+    {"code": "key_rejected", "severity": "fatal", "title": "Gemini key not working", "say": "Your Gemini key isn't working. You can fix it in settings.", "actions": ["open_settings"]},
+    {"code": "model_refused", "severity": "fatal", "title": "Voice model not available", "say": "Gemini didn't accept this voice model. Pick another one in settings.", "actions": ["open_settings"]},
+    {"code": "quota", "severity": "fatal", "title": "Gemini limit reached", "say": "Gemini's limit is used up for now. Try again in a few minutes.", "actions": ["try_again"]},
+    {"code": "model_lost", "severity": "fatal", "title": "Lost connection to Gemini", "say": "I lost my connection to Gemini, so I've ended the call.", "actions": ["try_again", "use_core"]},
+    {"code": "network_lost", "severity": "fatal", "title": "No internet", "say": "I can't reach the internet. Check your connection, then try again.", "actions": ["try_again"]},
+    {"code": "context_full", "severity": "fatal", "title": "Conversation too long", "say": "This conversation got too long for me. A new call will fix it.", "actions": ["try_again"]},
+    {"code": "brain_failed", "severity": "fatal", "title": "orb's brain isn't answering", "say": "My brain isn't answering, so I've ended the call. Try again, or pick another brain.", "actions": ["try_again", "open_settings"]},
+    {"code": "ears_failed", "severity": "fatal", "title": "Can't hear you", "say": "I can't hear you right now, so I've ended the call.", "actions": ["try_again"]},
+    {"code": "mouth_failed", "severity": "fatal", "title": "Can't speak", "say": "I can't speak right now, so I've ended the call.", "actions": ["try_again"]},
+    {"code": "voice_failed", "severity": "fatal", "title": "Something went wrong", "say": "Something went wrong in my voice, so I've ended the call.", "actions": ["try_again"]},
+    {"code": "no_reply", "severity": "degraded", "title": "No answer came back", "say": "I didn't get an answer back. Could you say that again?", "actions": []},
+    {"code": "words_lost", "severity": "degraded", "title": "Please say that again", "say": "Sorry, I lost what you said. Could you say it again?", "actions": []}
+  ],
+  "statuses": [
+    {"code": "model_reconnecting", "title": "Reconnecting…"},
+    {"code": "model_recovered", "title": "Back"}
+  ],
+  "examples": [
+    {"type": "failure", "t": 1796000000.0, "code": "key_rejected", "severity": "fatal", "title": "Gemini key not working", "say": "Your Gemini key isn't working. You can fix it in settings.", "actions": ["open_settings"], "detail": "Gemini Live refused the API key."},
+    {"type": "status", "t": 1796000001.0, "code": "model_reconnecting", "title": "Reconnecting…"}
+  ]
+}

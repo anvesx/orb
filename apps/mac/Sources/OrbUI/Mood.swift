@@ -32,6 +32,11 @@ public enum Mood: Equatable, Sendable {
         }
     }
 
+    /// The state's colour; speaking is orb's accent.
+    public func tint(_ accent: Accent) -> Color {
+        self == .speaking ? Tokens.Colour.accent(accent) : tint
+    }
+
     public var tint: Color {
         switch self {
         case .idle: Theme.idle

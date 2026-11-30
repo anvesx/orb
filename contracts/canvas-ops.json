@@ -1,14 +1,31 @@
 {
   "ops": [
-    {"v": 1, "op": "mark", "opId": "a1", "target": "2 Related Work", "kind": "text", "style": "box", "note": "section"},
-    {"v": 1, "op": "mark", "opId": "a2", "target": "the blue robot", "kind": "visual", "style": "circle", "note": ""},
-    {"v": 1, "op": "mark", "opId": "a3", "target": "the Export button", "kind": "ui", "style": "underline", "note": "here"},
-    {"v": 1, "op": "clear", "opId": "a4"}
+    {"v": 2, "op": "mark", "opId": "a1", "target": "2 Related Work", "kind": "text", "style": "box", "note": "section"},
+    {"v": 2, "op": "mark", "opId": "a2", "target": "the blue robot", "kind": "visual", "style": "circle", "note": ""},
+    {"v": 2, "op": "mark", "opId": "a3", "target": "the Export button", "kind": "ui", "style": "underline", "note": "here"},
+    {"v": 2, "op": "mark", "opId": "a4", "target": "Price", "kind": "text", "style": "connect", "to": "Total", "toKind": "text", "note": ""},
+    {"v": 2, "op": "explain", "opId": "a5", "about": "how a read goes through the cache", "title": "Read path", "beats": ["a request comes in", "the cache answers hits", "misses go to the database"], "layout": "row"},
+    {"v": 2, "op": "explain", "opId": "a6", "about": "the whole order pipeline", "title": "Order pipeline", "beats": ["the cart", "payment", "the warehouse", "delivery"], "layout": "row", "size": "full"},
+    {"v": 2, "op": "revise", "opId": "a6", "id": "c1", "change": "put a CDN before the cache"},
+    {"v": 2, "op": "erase", "opId": "a7", "id": "m2"},
+    {"v": 2, "op": "erase", "opId": "a8", "id": "all"},
+    {"v": 2, "op": "undo", "opId": "a9"}
   ],
   "answers": [
     {"found": true, "id": "a1", "by": "text", "matches": 1},
     {"found": true, "id": "a2", "by": "sight", "matches": 1, "confidence": 0.9},
     {"found": false, "why": "Nothing like \"the Export button\" is on the screen."},
-    {"cleared": 2}
+    {"started": true, "id": "c1", "beats": 3},
+    {"started": true, "id": "c1"},
+    {"erased": 2},
+    {"undone": "erase m2"},
+    {"error": "Explanations need a model key in the agent service."}
+  ],
+  "voice_core_script": "Here is how a read goes. <mark id=\"m1\" kind=\"text\" style=\"box\" target=\"Total\"/>This is the total.\n<explain id=\"c1\" title=\"Read path\" layout=\"row\">\nreq: Request\ncache: Cache [box, accent] | hit: answer now\nreq -> cache\n</explain>\n<beat show=\"req\"/>A request comes in.\n<beat show=\"cache, req>cache\"/>The cache answers.",
+  "voice_core": [
+    {"v": 2, "op": "mark", "opId": "m1", "reply": "speech_a", "atWord": 6, "target": "Total", "kind": "text", "style": "box", "note": ""},
+    {"v": 2, "op": "explain", "opId": "c1", "reply": "speech_a", "atWord": 10, "title": "Read path", "layout": "row", "spec": {"layout": "row", "nodes": [{"id": "req", "label": "Request", "shape": "box", "tone": "plain", "detail": ""}, {"id": "cache", "label": "Cache", "shape": "box", "tone": "accent", "detail": "hit: answer now"}], "edges": [{"from": "req", "to": "cache", "label": ""}], "beats": [{"reveals": ["req"]}, {"reveals": ["cache", "req>cache"]}]}, "beatWords": [10, 14]},
+    {"v": 2, "op": "play", "opId": "p1", "reply": "speech_a"},
+    {"v": 2, "op": "cut", "opId": "x1", "reply": "speech_a"}
   ]
 }

@@ -74,6 +74,7 @@ class Settings:
     first_max: int = 60             # with no comma before this many characters, it ends at a word boundary; 0 is off
     log_text: bool = False
     debug_audio_dir: str = ""
+    brain_model: str = "gemini-3.5-flash-lite"  # the voice core's brain when the session names none (voice-core.md)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -103,4 +104,5 @@ class Settings:
             first_max=int(_num("ORB_FIRST_PIECE_MAX_CHARS", cls.first_max)),
             log_text=_flag("ORB_LOG_TEXT", False),
             debug_audio_dir=os.environ.get("ORB_DEBUG_AUDIO_DIR", "").strip(),
+            brain_model=os.environ.get("ORB_BRAIN_MODEL", cls.brain_model).strip() or cls.brain_model,
         )

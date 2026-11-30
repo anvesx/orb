@@ -104,12 +104,119 @@ struct FakeGrounder: Grounder {
         s = Canvas.reduce(s, .add(mark("b"), opID: "o2", at: t0))
         s = Canvas.reduce(s, .add(mark("a2"), opID: "o1", at: t0))
         #expect(s.annotations.map(\.id) == ["a", "b"] && s.focus?.id == "b")
-        #expect(Canvas.reduce(s, .remove("b")).focus?.id == "a")
+        #expect(Canvas.reduce(s, .erase(["b"])).focus?.id == "a")
     }
 
-    @Test func talkingOrClearingWipesTheCanvas() {
+    @Test func talkingOrTheCallEndingWipesTheMarks() {
         let s = Canvas.reduce(CanvasState(), .add(mark("a"), opID: "o1", at: t0))
-        #expect(Canvas.reduce(s, .youSpoke).annotations.isEmpty && Canvas.reduce(s, .clear).expires == nil)
+        #expect(Canvas.reduce(s, .youSpoke).annotations.isEmpty && Canvas.reduce(s, .callEnded).expires == nil)
+    }
+
+    // MARK: - Cards
+
+    static let spec = DiagramSpec(layout: .row,
+                                  nodes: [.init(id: "req", label: "Request"), .init(id: "cache", label: "Cache"),
+                                          .init(id: "db", label: "Database", shape: .drum)],
+                                  edges: [.init(from: "req", to: "cache"), .init(from: "cache", to: "db")],
+                                  beats: [.init(reveals: ["req"]), .init(reveals: ["cache", "req>cache"]),
+                                          .init(reveals: ["db", "cache>db"])])
+
+    func card(_ id: String, display: UInt32 = 1) -> Annotation {
+        Annotation(id: id, kind: .card(.pending(title: "Read path", about: "a cached read",
+                                                cues: ["a request comes in", "the cache answers", "misses go on"])),
+                   anchor: .screen(displayID: display, rects: [CGRect(x: 100, y: 100, width: 360, height: 240)], frameID: 1))
+    }
+
+    func cardIn(_ s: CanvasState, _ id: String) -> Card? {
+        guard case .card(let c) = s.annotations.first(where: { $0.id == id })?.kind else { return nil }
+        return c
+    }
+
+    @Test func aCardOutlivesTalkingAndTheMarkTimers() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(mark("a"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .youSpoke)
+        #expect(s.annotations.map(\.id) == ["c1"] && s.expires == nil)
+        s = Canvas.reduce(s, .add(mark("b"), opID: "o3", at: t0))
+        s = Canvas.reduce(s, .tick(t0 + 60))
+        #expect(s.annotations.map(\.id) == ["c1"])
+        #expect(Canvas.reduce(s, .callEnded).annotations.isEmpty && Canvas.reduce(s, .callEnded).history.isEmpty)
+    }
+
+    @Test func theNextCardOnADisplayReplacesItsCardAndUndoBringsItBack() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(card("c2", display: 2), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .add(card("c3"), opID: "o3", at: t0))
+        #expect(s.annotations.map(\.id) == ["c2", "c3"])
+        #expect(s.history.last?.what == "explain c3")
+        s = Canvas.reduce(s, .undo(at: t0))
+        #expect(Set(s.annotations.map(\.id)) == ["c1", "c2"])
+    }
+
+    @Test func theSpecArrivingFillsTheBeatsAndRevealOnlyMovesForward() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .revise("c1", spec: Self.spec))
+        let c = cardIn(s, "c1")
+        #expect(c?.spec == Self.spec && c?.beats.map(\.cue) == ["a request comes in", "the cache answers", "misses go on"])
+        #expect(c?.beats.map(\.reveals) == [["req"], ["cache", "req>cache"], ["db", "cache>db"]])
+        #expect(s.history.map(\.what) == ["explain c1"])  // the writer finishing is not an edit to undo
+        s = Canvas.reduce(s, .reveal("c1", upTo: 2))
+        s = Canvas.reduce(s, .reveal("c1", upTo: 1))
+        #expect(cardIn(s, "c1")?.revealed == 2)
+    }
+
+    @Test func aRevisionSwapsTheDiagramShowsItWholeAndUndoes() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .revise("c1", spec: Self.spec))
+        s = Canvas.reduce(s, .reveal("c1", upTo: 1))
+        var cdn = Self.spec
+        cdn.nodes.insert(.init(id: "cdn", label: "CDN"), at: 1)
+        cdn.beats[0].reveals.append("cdn")
+        s = Canvas.reduce(s, .revise("c1", spec: cdn))
+        #expect(cardIn(s, "c1")?.spec == cdn && cardIn(s, "c1")?.revealed == 3)
+        #expect(s.history.last?.what == "revise c1")
+        s = Canvas.reduce(s, .undo(at: t0))
+        #expect(cardIn(s, "c1")?.spec == Self.spec && cardIn(s, "c1")?.revealed == 1)
+        #expect(Canvas.reduce(s, .revise("nope", spec: cdn)) == s)
+    }
+
+    @Test func eraseTakesIdsTheLastOrAllAndUndoRestoresThem() {
+        var s = Canvas.reduce(CanvasState(), .add(mark("m1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(card("c1"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .add(mark("m2"), opID: "o3", at: t0))
+        #expect(s.ids(["last"]) == ["m2"] && s.ids(["all"]) == ["m1", "c1", "m2"] && s.ids(["c1", "zz"]) == ["c1"])
+        s = Canvas.reduce(s, .erase(["last"]))
+        #expect(s.annotations.map(\.id) == ["m1", "c1"] && s.history.last?.what == "erase m2")
+        s = Canvas.reduce(s, .erase(["all"]))
+        #expect(s.annotations.isEmpty && s.expires == nil && s.history.last?.what == "erase all")
+        s = Canvas.reduce(s, .undo(at: t0 + 1))
+        #expect(s.annotations.map(\.id) == ["m1", "c1"] && s.expires == t0 + 1 + Canvas.unspoken)
+        s = Canvas.reduce(s, .undo(at: t0 + 1))
+        #expect(s.annotations.map(\.id) == ["m1", "c1", "m2"])
+        #expect(Canvas.reduce(s, .erase(["zz"])) == s)
+    }
+
+    @Test func undoSkipsWhatIsAlreadyGoneAndStopsWhenNothingIsLeft() {
+        var s = Canvas.reduce(CanvasState(), .add(card("c1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(mark("m1"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .youSpoke)  // m1 went by itself: undoing its add changes nothing
+        #expect(s.undoable?.what == "explain c1")
+        s = Canvas.reduce(s, .undo(at: t0))
+        #expect(s.annotations.isEmpty && s.history.isEmpty && s.undoable == nil)
+        #expect(Canvas.reduce(s, .undo(at: t0)) == s)
+    }
+
+    @Test func aCardWhoseWriterFailedGoesAndUndoSkipsIt() {
+        var s = Canvas.reduce(CanvasState(), .add(mark("m1"), opID: "o1", at: t0))
+        s = Canvas.reduce(s, .add(card("c1"), opID: "o2", at: t0))
+        s = Canvas.reduce(s, .withdraw("c1"))
+        #expect(s.annotations.map(\.id) == ["m1"] && s.undoable?.what == "mark m1")
+    }
+
+    @Test func historyKeepsTheNewestTwenty() {
+        var s = CanvasState()
+        for k in 0..<25 { s = Canvas.reduce(s, .add(mark("m\(k)"), opID: "o\(k)", at: t0)) }
+        #expect(s.history.count == Canvas.historyLimit && s.history.first?.what == "mark m5")
     }
 }
 
@@ -117,6 +224,20 @@ struct FakeGrounder: Grounder {
     struct Contract: Decodable {
         var ops: [CanvasOp]
         var answers: [CanvasAnswer]
+        var voiceCore: [CanvasOp]
+
+        enum CodingKeys: String, CodingKey { case ops, answers, voiceCore = "voice_core" }
+    }
+
+    /// The voice core's ops, as the worker's script parser makes them (test_script.py checks the same fixture).
+    @Test func theVoiceCoresOpsDecode() throws {
+        let contract = try JSONDecoder().decode(Contract.self, from: Data(contentsOf: Self.url))
+        let ops = contract.voiceCore
+        #expect(ops.map(\.op) == [.mark, .explain, .play, .cut])
+        #expect(ops.allSatisfy { $0.reply == "speech_a" } && ops[0].atWord == 6)
+        let spec = try #require(ops[1].spec)
+        #expect(spec.nodes.map(\.id) == ["req", "cache"] && spec.nodes[1].tone == .accent && spec.beats.count == 2)
+        #expect(ops[1].beatWords == [10, 14] && spec.repaired(beats: 2) != nil)
     }
 
     static let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -125,20 +246,37 @@ struct FakeGrounder: Grounder {
     @Test func theSharedFixtureDecodesAndEncodesTheSame() throws {
         let data = try Data(contentsOf: Self.url)
         let contract = try JSONDecoder().decode(Contract.self, from: data)
-        #expect(contract.ops.map(\.op) == [.mark, .mark, .mark, .clear])
+        #expect(contract.ops.map(\.op) == [.mark, .mark, .mark, .mark, .explain, .explain, .revise, .erase, .erase, .undo])
         #expect(contract.ops[1].kind == .visual && contract.ops[1].style == .circle)
+        #expect(contract.ops[3].style == .connect && contract.ops[3].to == "Total" && contract.ops[3].toKind == .text)
+        #expect(contract.ops[4].beats?.count == 3 && contract.ops[4].layout == "row" && contract.ops[4].size == nil)
+        #expect(contract.ops[5].size == "full" && Card.Size(rawValue: contract.ops[5].size!) == .full)
+        #expect(contract.ops[6].id == "c1")
         #expect(contract.answers[1] == .found(id: "a2", by: .sight, matches: 1, confidence: 0.9))
-        let raw = try JSONSerialization.jsonObject(with: data) as! [String: [[String: Any]]]
-        for (op, json) in zip(contract.ops, raw["ops"]!) {
+        #expect(contract.answers[3] == .explaining(id: "c1", beats: 3) && contract.answers[4] == .revising(id: "c1"))
+        #expect(contract.answers[5] == .erased(2) && contract.answers[6] == .undone("erase m2"))
+        #expect(contract.answers[7].error?.contains("model key") == true)
+        let raw = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        for (op, json) in zip(contract.ops, raw["ops"] as! [[String: Any]]) {
             let back = try JSONSerialization.jsonObject(with: JSONEncoder().encode(op)) as! [String: Any]
             #expect(NSDictionary(dictionary: back).isEqual(to: json))
         }
     }
 
     @Test func anOpOfAnotherVersionOrShapeIsRefused() {
+        #expect(CanvasOp.decode(#"{"v":1,"op":"mark","opId":"x"}"#) == nil)
         #expect(CanvasOp.decode(#"{"v":2,"op":"clear","opId":"x"}"#) == nil)
-        #expect(CanvasOp.decode(#"{"v":1,"op":"scribble","opId":"x"}"#) == nil)
-        #expect(CanvasOp.decode(#"{"v":1,"op":"clear","opId":"x"}"#)?.op == .clear)
+        #expect(CanvasOp.decode(#"{"v":2,"op":"erase","opId":"x","id":"all"}"#)?.op == .erase)
+    }
+
+    @Test func everyMarkStyleOfTheVocabularyDecodes() {
+        let names = ["underline", "box", "marker", "circle", "strike", "arrow", "connect", "number", "check", "cross",
+                     "frame", "spotlight"]
+        for name in names {
+            let op = CanvasOp.decode(#"{"v":2,"op":"mark","opId":"x","style":""# + name + #""}"#)
+            #expect(op?.style?.rawValue == name)
+        }
+        #expect(names == Mark.allCases.map(\.rawValue))
     }
 }
 
@@ -164,5 +302,25 @@ struct FakeGrounder: Grounder {
         #expect(ScreenMap.rect(box2d: [500, 250, 600, 500], display: display)?.integral == CGRect(x: -1440, y: 332, width: 480, height: 108))
         #expect(ScreenMap.rect(box2d: [1, 2], display: display) == nil)
         #expect(ScreenMap.rect(accessibility: CGRect(x: 10, y: 20, width: 30, height: 40), mainHeight: 982) == CGRect(x: 10, y: 922, width: 30, height: 40))
+    }
+}
+
+@Suite struct CardPartTests {
+    /// A mark on a card's node must land where the node is drawn: the card is kept inside the screen, so its layout
+    /// is not centred on the anchor any more when the anchor is at an edge.
+    @Test func aNodeIsFoundWhereTheCardDrawsIt() throws {
+        let nodes = (1...8).map { DiagramSpec.Node(id: "n\($0)", label: $0 == 8 ? "Database" : "Service \($0)") }
+        let spec = DiagramSpec(layout: .grid, nodes: nodes, edges: [], beats: [.init(reveals: nodes.map(\.id))])
+        var card = Card(title: "Services", body: .diagram(spec), beats: [Beat(cue: "all", reveals: nodes.map(\.id))])
+        card.revealed = 1
+        let screen = CGRect(x: 0, y: 0, width: 1200, height: 720)
+        let anchor = Anchor.screen(displayID: 1, rects: [CGRect(x: 24, y: 300, width: 360, height: 240)], frameID: 1)
+        var canvas = CanvasState()
+        canvas.annotations = [Annotation(id: "c1", kind: .card(card), anchor: anchor)]
+        let within = CalmSpace.inner(screen)
+        let found = try #require(canvas.cardPart("Database", within: { _ in within }))
+        let drawn = try #require(card.layout(on: anchor.bounds, within: within)?.diagram.nodes.first { $0.id == "n8" })
+        #expect(found.bounds == drawn.frame)
+        #expect(within.contains(found.bounds))
     }
 }

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DiagramSpec",
+  "description": "A small diagram for orb to draw. Nodes are the boxes, edges the arrows between them, beats say which parts appear while orb says each phrase. Limits (2 to 12 nodes, at most 16 edges, labels of at most 4 words and 28 characters, details of at most 8 words, ids of 1 to 12 characters from a-z 0-9 _) are enforced by validation, not by this schema.",
+  "type": "object",
+  "properties": {
+    "layout": {
+      "type": "string",
+      "enum": ["row", "column", "grid", "cycle", "hub", "tree"],
+      "description": "How the nodes are arranged."
+    },
+    "nodes": {
+      "type": "array",
+      "description": "2 to 12 nodes, in reading order.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "description": "Lowercase letters, digits and underscore, 1 to 12 characters, unique."},
+          "label": {"type": "string", "description": "At most 4 words and 28 characters."},
+          "shape": {"type": "string", "enum": ["box", "pill", "ellipse", "diamond", "drum", "note"]},
+          "tone": {"type": "string", "enum": ["plain", "accent", "good", "warn"]},
+          "detail": {"type": "string", "description": "At most 8 words, or empty."}
+        },
+        "required": ["id", "label", "shape", "tone", "detail"],
+        "additionalProperties": false
+      }
+    },
+    "edges": {
+      "type": "array",
+      "description": "At most 16 arrows between node ids. An edge's own id is from>to.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": {"type": "string", "description": "A node id."},
+          "to": {"type": "string", "description": "A node id."},
+          "label": {"type": "string", "description": "At most 4 words, or empty."}
+        },
+        "required": ["from", "to", "label"],
+        "additionalProperties": false
+      }
+    },
+    "beats": {
+      "type": "array",
+      "description": "One entry per phrase orb says, in order. Every node id and every edge id appears in exactly one beat.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "reveals": {"type": "array", "items": {"type": "string"}, "description": "Node ids and edge ids (from>to) that appear with this phrase."}
+        },
+        "required": ["reveals"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["layout", "nodes", "edges", "beats"],
+  "additionalProperties": false
+}

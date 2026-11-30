@@ -47,3 +47,10 @@ def test_a_cloud_stt_gets_a_slower_interim_cadence(monkeypatch):
     assert Settings.from_env().cloud_interim_every == 1.0 > Settings.from_env().interim_every
     monkeypatch.setenv("ORB_CLOUD_INTERIM_EVERY_S", "2.5")
     assert Settings.from_env().cloud_interim_every == 2.5
+
+
+def test_the_worker_keeps_trying_livekit_through_a_long_offline_spell():
+    """LiveKit's worker gives up after 16 failed connects (about 7 minutes at most 10 s apart) and the process ends:
+    on 2026-11-29 the Mac lost its internet and orb had no voice until someone restarted it."""
+    from orb_voice import main
+    assert main.server._max_retry == main.LIVEKIT_RETRIES and main.LIVEKIT_RETRIES * 10 > 30 * 24 * 3600

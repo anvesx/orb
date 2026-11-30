@@ -1,6 +1,7 @@
 import AppKit
 import OrbKit
 @preconcurrency import ScreenCaptureKit
+import VideoToolbox
 import os
 
 private let log = Logger(subsystem: "ai.anvesx.orb", category: "screen")
@@ -13,6 +14,7 @@ actor MacScreen: ScreenService {
     let excluded: @MainActor @Sendable () -> [CGRect]
     var feeding: Task<Void, Never>?
     var seen: Seen?
+    var busy: (frame: UInt64, grid: BusyGrid)?
     var document: (url: URL, date: Date?, reading: ScreenReading.Document)?
 
     init(api: @escaping @Sendable () -> AgentAPI, excluded: @escaping @MainActor @Sendable () -> [CGRect]) {
@@ -60,6 +62,11 @@ actor MacScreen: ScreenService {
         return r
     }
 
+    func prepare() async {
+        guard let frame = try? await current() else { return }
+        _ = try? ocr(frame)
+    }
+
     func ground(_ target: Target) async -> Grounded {
         guard let frame = try? await current() else { return .notFound("orb can't see the screen yet.") }
         let (excluded, pointer) = await MainActor.run { (self.excluded(), NSEvent.mouseLocation) }
@@ -77,6 +84,39 @@ actor MacScreen: ScreenService {
         }
         log.debug("grounded \(target.kind.rawValue, privacy: .public) in \(Int(Date.now.timeIntervalSince(t0) * 1000)) ms")
         return result
+    }
+
+    func luma(around rects: [CGRect]) async -> CGFloat? {
+        (try? await current())?.luma(around: rects)
+    }
+
+    func room() async -> ScreenRoom? {
+        guard let frame = try? await current() else { return nil }
+        let (excluded, pointer, chrome) = await MainActor.run {
+            (self.excluded(), NSEvent.mouseLocation, NSScreen.screens.first { $0.displayID == frame.display.id }?.chrome ?? [])
+        }
+        let t0 = Date.now
+        if busy?.frame != frame.id, let grid = frame.busyGrid() { busy = (frame.id, grid) }
+        guard var grid = busy?.grid else { return nil }
+        if let seen, seen.display == frame.display, frame.at.timeIntervalSince(seen.at) < 10 {
+            grid = grid.addingText(ScreenVision.lineRects(seen))
+        }
+        log.debug("busy grid \(grid.columns)x\(grid.rows) in \(Int(Date.now.timeIntervalSince(t0) * 1000)) ms")
+        return ScreenRoom(displayID: frame.display.id, frameID: frame.id, grid: grid, avoid: excluded + chrome, pointer: pointer)
+    }
+
+    func jpeg() async -> Data? {
+        guard let frame = try? await current() else { return nil }
+        return SightGrounder.jpeg(frame.pixels)
+    }
+
+    /// The selection and the front document from Accessibility, and the screen's text when a recent frame was read;
+    /// it never waits for OCR.
+    func sketchContext() async -> String {
+        var (r, url) = await MainActor.run { FrontApp.read() }
+        if let url { r.document = documentText(url) }
+        if let seen, Date.now.timeIntervalSince(seen.at) < 10 { r.screenText = seen.lines.map(\.string).joined(separator: "\n") }
+        return r.sketchContext
     }
 
     /// The stream's latest frame; before its first one, a single screenshot.
@@ -106,5 +146,37 @@ actor MacScreen: ScreenService {
         let reading = ScreenReading.Document(name: source.name, kind: source.kind.rawValue, text: source.text)
         document = (url, date, reading)
         return reading
+    }
+}
+
+extension ScreenFrame {
+    /// How busy each 24 pt tile of this frame is, from a grayscale copy at an eighth of its size.
+    func busyGrid() -> BusyGrid? {
+        var image: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(pixels, options: nil, imageOut: &image)
+        guard let image else { return nil }
+        let (w, h) = (max(1, image.width / 8), max(1, image.height / 8))
+        var gray = [UInt8](repeating: 0, count: w * h)
+        let drawn = gray.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return false }
+            context.interpolationQuality = .low
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        return BusyGrid.measuring(luma: gray.map { Float($0) / 255 }, width: w, height: h, bounds: display.frame)
+    }
+}
+
+extension NSScreen {
+    /// The menu bar and the Dock: the parts of the screen outside its visible frame.
+    var chrome: [CGRect] {
+        let (f, v) = (frame, visibleFrame)
+        return [CGRect(x: f.minX, y: v.maxY, width: f.width, height: f.maxY - v.maxY),
+                CGRect(x: f.minX, y: f.minY, width: f.width, height: v.minY - f.minY),
+                CGRect(x: f.minX, y: f.minY, width: v.minX - f.minX, height: f.height),
+                CGRect(x: v.maxX, y: f.minY, width: f.maxX - v.maxX, height: f.height)].filter { $0.width > 0 && $0.height > 0 }
     }
 }

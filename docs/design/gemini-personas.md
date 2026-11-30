@@ -10,13 +10,20 @@ orb's brain: **Jev and the rules decide, Gemini writes and speaks.** It also let
 ## 2. One turn
 ```
 person speaks ─▶ Gemini Live hears it
-   Gemini calls get_persona_note(text)                      tool behaviour BLOCKING: Gemini waits for the note
+   Gemini calls get_persona_note(text)                      tool behaviour BLOCKING: Gemini waits for the note,
+                                                            at most 1.2 s; then it gets the newest ready note
    voice worker ─ POST /v1/sessions/{id}/notes {text} ─▶ agent service
                   Jev reads the message → the rules → persona and note       (no Gemma, no Ollama)
               ◀─ {read, decision: {persona, debt, stage, note, …}}
    the note is the tool's result ─▶ Gemini replies as that persona
 Gemini's reply transcript ─ POST /v1/sessions/{id}/replies {text, interrupted} ─▶ Jev reads the reply, the check
 ```
+The note comes from an outside reader in 1.3 to 6.3 s, so it usually misses the 1.2 s budget (`NOTE_BUDGET`): Gemini
+replies with the previous turn's note (or the fallback on the first turn), and the late note still reaches the
+ledger and steers the next turn. On 2026-11-29 an unbounded wait held every reply until the person spoke again, and
+Gemini then cancelled the call. Measured after the change: a reply 5.8 to 7.9 s after the person stops (11.3 s
+before); the tool round itself still costs about 3 to 5 s against about 2 s without personas.
+
 The session's chat, debt board and persona panel fill as in the orb pipeline, because the same session records both
 messages.
 

@@ -52,6 +52,28 @@ public struct AgentClient: AgentAPI {
         return try await send("POST", "v1/ground", body, as: Answer.self).boxes
     }
 
+    public func capabilities() async throws -> Capabilities {
+        struct Models: Decodable { var capabilities: Capabilities? }
+        return try await get("v1/models", as: Models.self).capabilities ?? Capabilities()
+    }
+
+    public func sketch(_ request: SketchRequest) async throws -> Sketched {
+        try await send("POST", "v1/sketch", request, as: Sketched.self)
+    }
+
+    public func voices() async throws -> VoiceCatalog {
+        try await get("v1/voices", as: VoiceCatalog.self)
+    }
+
+    public func voiceSample(_ voice: VoiceInfo) async throws -> Data {
+        var r = request(String(voice.sample.drop { $0 == "/" }), method: "GET")
+        r.timeoutInterval = 30
+        let (data, response) = try await session.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw AgentError(status: status, message: "No sample of \(voice.name).") }
+        return data
+    }
+
     // MARK: - HTTP
 
     func get<T: Decodable>(_ path: String, as: T.Type) async throws -> T {
@@ -80,9 +102,10 @@ public struct AgentClient: AgentAPI {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let error = (try? JSONDecoder().decode([String: JSONValue].self, from: data))?["error"]
-            let text = error.map { $0.string ?? "\($0)" }
-            throw AgentError(status: status, message: text ?? "The orb service answered HTTP \(status).")
+            let body = try? JSONDecoder().decode([String: JSONValue].self, from: data)
+            let text = body?["error"].map { $0.string ?? "\($0)" }
+            throw AgentError(status: status, message: text ?? "The orb service answered HTTP \(status).",
+                             code: body?["code"]?.string)
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

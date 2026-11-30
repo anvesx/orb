@@ -104,3 +104,24 @@ extension NSScreen {
         deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
 }
+
+extension ScreenFrame {
+    /// The mean luma of this frame in an 8 pt ring around `rects` (global points), from its BGRA pixels.
+    func luma(around rects: [CGRect]) -> CGFloat? {
+        let bounds = rects.reduce(CGRect.null) { $0.union($1) }
+        guard !bounds.isNull else { return nil }
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
+        let (width, height, row) = (CVPixelBufferGetWidth(pixels), CVPixelBufferGetHeight(pixels),
+                                    CVPixelBufferGetBytesPerRow(pixels))
+        let (sx, sy) = (CGFloat(width) / display.frame.width, CGFloat(height) / display.frame.height)
+        let samples = Contrast.ring(around: bounds).compactMap { p -> (CGFloat, CGFloat, CGFloat)? in
+            let (x, y) = (Int((p.x - display.frame.minX) * sx), Int((display.frame.maxY - p.y) * sy))
+            guard (0..<width).contains(x), (0..<height).contains(y) else { return nil }
+            let bgra = base.advanced(by: y * row + x * 4).assumingMemoryBound(to: UInt8.self)
+            return (CGFloat(bgra[2]) / 255, CGFloat(bgra[1]) / 255, CGFloat(bgra[0]) / 255)
+        }
+        return Contrast.meanLuma(samples)
+    }
+}

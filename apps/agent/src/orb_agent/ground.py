@@ -1,6 +1,6 @@
 """Grounding (docs/design/screen-canvas.md section 3): where a described thing is on a screen frame.
 
-The app sends a JPEG of the frame and a description; a Gemini vision model answers boxes as `box_2d`
+The app sends a JPEG of the frame and a description; a vision model answers boxes as `box_2d`
 ([ymin, xmin, ymax, xmax], 0 to 1000). The key stays here: the app never holds one.
 """
 from __future__ import annotations
@@ -9,7 +9,6 @@ import base64
 import binascii
 import io
 import json
-import os
 import re
 import time
 from typing import Awaitable, Callable
@@ -17,20 +16,17 @@ from typing import Awaitable, Callable
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from orb_core import gemini
+from . import prompts
+from .providers import KEYS, BadAnswer, JsonModel, Jpeg, Text
 
 Locate = Callable[[bytes, str], Awaitable[str]]
 Confirm = Callable[[bytes, str], Awaitable[bool]]
 
-MODEL = "gemini-3.5-flash-lite"
 MAX_IMAGE = 2_000_000
 MAX_SHARE = 0.6  # a box over most of the screen is not "the thing"
 SURE = 0.9  # an answer below this is checked on its crop
 MARGIN = 0.15
-PROMPT = ('Find on this screenshot: "{query}". Answer only JSON, a list of {{"found": true, "box_2d": [ymin, xmin, '
-          'ymax, xmax], "label": "...", "confidence": 0.0 to 1.0}} with coordinates 0 to 1000, the best match first. '
-          'An empty list when it is not on the screenshot: never box something else instead.')
-CHECK = 'Is this picture "{query}" (or does it show it)? Answer only JSON: {{"yes": true}} or {{"yes": false}}.'
+
 
 
 class GroundIn(BaseModel):
@@ -79,29 +75,30 @@ def crop(image: bytes, box: list[int]) -> bytes:
     return out.getvalue()
 
 
-def gemini_model(model: str | None = None) -> tuple[Locate, Confirm] | None:
-    """The real model's two questions (where is it, and is this it), or None without a key."""
-    if not gemini.available():
+LOCATE_SCHEMA = {"type": "array", "items": {"type": "object", "properties": {
+    "found": {"type": "boolean"}, "box_2d": {"type": "array", "items": {"type": "number"}},
+    "label": {"type": "string"}, "confidence": {"type": "number"}}}}
+CONFIRM_SCHEMA = {"type": "object", "properties": {"yes": {"type": "boolean"}}, "required": ["yes"]}
+
+
+def locator(model: JsonModel | None) -> tuple[Locate, Confirm] | None:
+    """The model's two questions (where is it, and is this it), or None without a model."""
+    if model is None:
         return None
-    from google import genai
-    from google.genai import types
 
-    client = genai.Client()
-    name = model or os.environ.get("ORB_GROUND_MODEL", MODEL)
-    config = types.GenerateContentConfig(response_mime_type="application/json", temperature=0)
-
-    async def ask(image: bytes, prompt: str) -> str:
-        r = await client.aio.models.generate_content(
-            model=name, contents=[types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt], config=config)
-        return r.text or ""
+    async def ask(image: bytes, prompt: str, schema: dict):
+        return await model.ask([Jpeg(image), Text(prompt)], schema, max_tokens=1024, temperature=0)
 
     async def locate(image: bytes, query: str) -> str:
-        return await ask(image, PROMPT.format(query=query))
+        try:
+            return json.dumps(await ask(image, prompts.LOCATE.format(query=query), LOCATE_SCHEMA))
+        except BadAnswer:
+            return ""
 
     async def confirm(image: bytes, query: str) -> bool:
         try:
-            return json.loads(await ask(image, CHECK.format(query=query))).get("yes") is True
-        except (ValueError, AttributeError):
+            return (await ask(image, prompts.CONFIRM.format(query=query), CONFIRM_SCHEMA)).get("yes") is True
+        except (BadAnswer, AttributeError):
             return False
 
     return locate, confirm
@@ -113,7 +110,7 @@ def router(locate: Locate | None, confirm: Confirm | None) -> APIRouter:
     @r.post("/v1/ground")
     async def ground(body: GroundIn):
         if locate is None:
-            raise HTTPException(503, f"Grounding needs {gemini.KEY} in the orb repo's .env.")
+            raise HTTPException(503, f"Grounding needs one of {', '.join(KEYS)} in the orb repo's .env.")
         try:
             image = base64.b64decode(body.image, validate=True)
         except (binascii.Error, ValueError):

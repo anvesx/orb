@@ -27,9 +27,20 @@ func run(_ events: [CallEvent], from start: CallState = CallState()) -> (CallSta
     @Test func releaseClosesTheMicAfterTheTailUnlessTheKeyIsPressedAgain() {
         let live = run([.talkDown, .prepared(token), .joined]).0
         let (closed, fx) = run([.talkUp, .tailElapsed], from: live)
-        #expect(!closed.micOn && fx == [.startTail, .setMic(false), .restartIdleTimer])
+        #expect(!closed.micOn && fx == [.startTail, .setMic(false), .turn(.end), .restartIdleTimer])
         let (open, fx2) = run([.talkUp, .talkDown, .tailElapsed], from: live)
         #expect(open.micOn && fx2 == [.startTail])
+    }
+
+    /// The voice core (voice-core.md): holding the key means the person ends the turn, so the worker's end-of-turn
+    /// model is off; the release ends the turn at once. Hands-free keeps the model.
+    @Test func theWorkerIsToldWhoEndsTheTurn() {
+        let live = run([.talkDown, .talkUp, .prepared(token), .joined]).0
+        #expect(run([.agentJoined], from: live).1 == [.cancelAgentJoinTimer, .turn(.hold)])
+        #expect(run([.talkDown], from: live).1 == [.setMic(true), .turn(.hold), .restartIdleTimer])
+        #expect(run([.toggleHandsFree], from: live).1 == [.setMic(true), .turn(.free), .restartIdleTimer])
+        let free = run([.toggleHandsFree], from: live).0
+        #expect(run([.toggleHandsFree], from: free).1 == [.setMic(false), .turn(.hold), .restartIdleTimer])
     }
 
     @Test func theIdleTimeoutEndsAQuietCallButWaitsWhileOrbSpeaks() {
@@ -40,11 +51,6 @@ func run(_ events: [CallEvent], from start: CallState = CallState()) -> (CallSta
         #expect(ended.phase == .idle && ended.warning == nil && fx2 == [.disconnect])
     }
 
-    @Test func aWorkerThatNeverJoinsGivesAWarningThatGoesWhenItJoins() {
-        let live = run([.talkDown, .prepared(token), .joined, .agentJoinTimeout]).0
-        #expect(live.warning == CallMachine.agentJoinWarning)
-        #expect(run([.agentJoined], from: live).0.warning == nil)
-    }
 
     @Test func failuresAndDisconnectsEndTheCallWithTheReason() {
         #expect(run([.talkDown, .prepareFailed("no LiveKit")]).0 == { var s = CallState(); s.warning = "no LiveKit"; return s }())

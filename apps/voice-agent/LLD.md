@@ -1,6 +1,6 @@
 # LLD: orb-voice-agent (the voice worker)
 
-Code: `src/orb_voice/` · Tests: `tests/` (42) · Status: built · Last update: 2026-10-27
+Code: `src/orb_voice/` · Tests: `tests/` (145) · Status: built · Last update: 2026-11-27
 
 **One Python worker on LiveKit Agents 1.8.9 hears the person, decides when the turn ends, and speaks the agent's
 reply.** Silero and LiveKit's turn detector are fixed parts. Speech to text, the reply and text to speech are orb's
@@ -26,6 +26,22 @@ call posts the words that Gemini heard first. A second call with more words, or 
 person went on talking), reads the whole sentence with `replace_last`. With `gemini_search`, the plugin's
 `GoogleSearch` tool. `gemini_live.Model` gives each call a `_Session` that also hands Google Search's queries and the
 cancels of tool calls to `GeminiTurns` (the plugin drops the first and only logs the second).
+**Voice core mode** (`voice_mode: cascade`, docs/design/voice-core.md, decision 0024, `cascade_call`): ears, brain and
+mouth on LiveKit's pipeline. `providers/gemini_speech.Ears` streams to Gemini's live transcription with Gemini's own
+silence detection off: an activity opens with the first audio after a turn and closes on LiveKit's flush at the turn's
+end (`manual_flush`), and the next activity waits for the last one's words (a new one would lose them). Any drop is a
+retryable error, so LiveKit reconnects. `brain.BrainLLM` sends only the person's new words to a `Brain`, after
+"[orb]" lines (the last reply was cut and what was heard of it, or not heard at all; drawings that failed) and the
+screen's text, read when the person stopped (`screen_text`, 150 ms at most). `providers/claude_brain.ClaudeBrain` is
+one Agent SDK session per call on the person's Claude login, cut off from their Claude Code (no tools, settings, MCP
+servers, plugins or skills); one reply at a time under a lock, a cut reply drained before the next, a dead session
+opened again. `cascade.ScriptAgent.llm_node` runs `script.Script` on the stream: speech to the mouth
+(`gemini_speech.mouth`, Gemini TTS per line, `FirstClauseTokenizer`), drawings to the app through `ScreenTools.draw`
+with the reply's speech id and `atWord`; `play` and `cut` tell the app which reply it hears. Captions are aligned to
+the audio (`use_tts_aligned_transcript`). Preemptive generation is on, without early audio. An unrecoverable brain error
+says "Sorry, I lost that" (3 times at most). The `turn timing` line adds `brain_ttft_ms`, `mouth_ttfb_ms`, `ops` and
+`ops_dropped`. `scripts/voice_core_bench.py` times each part on the real services.
+
 One log line `gemini turn` per reply: `turn`, `personas`, `called`, `calls`, `persona`, `debt`, `stage`, `done`,
 `note_s`, `note_error`, `match` (the tool's words against Gemini's transcript), `searched`, `searches`, `cancelled`,
 `interrupted`, `reply_chars`; the words (`asked`, `heard`, `queries`, `reply`) only with `ORB_LOG_TEXT=1`. The New
@@ -36,7 +52,7 @@ Relic page "Gemini tools" is built on it.
 |---|---|---|
 | A job for each new room | the LiveKit server (automatic dispatch, no agent name) | the dev server on 127.0.0.1 |
 | The person's audio, 48 kHz | the room | untrusted: noise, echo and any words |
-| The session config `{stt_engine, tts_engine, tts_voice, tts_style, tts_lang, voice_mode, gemini_model, gemini_voice, gemini_personas, gemini_search}` | `PUT /v1/sessions/{id}` of the agent service, at join | checked by the agent service |
+| The session config `{stt_engine, tts_engine, tts_voice, tts_style, tts_lang, voice_mode, gemini_model, gemini_voice, gemini_personas, gemini_search, gemini_screen}` | `PUT /v1/sessions/{id}` of the agent service, at join | checked by the agent service |
 | Settings (table in section 3) | the environment; the repo `.env` fills in only unset `ORB_*` and `LIVEKIT_*` keys and `GOOGLE_API_KEY` | the operator |
 
 The room name gives the session (`orb_core.rooms`, shared with the agent service): `orb-<id>` is the session `<id>`

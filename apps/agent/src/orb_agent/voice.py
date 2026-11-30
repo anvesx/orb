@@ -59,6 +59,17 @@ async def livekit_answers(url: str, timeout: float = 1.5) -> bool:
     return r.status_code == 200 and r.text.strip() == "OK"
 
 
+async def worker_ready(port: int, timeout: float = 1.0) -> bool:
+    """True when the voice worker on this machine can take a call: its health page (LiveKit Agents) says OK. An open
+    port is not enough: a worker that lost LiveKit keeps its port and answers 503."""
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.get(f"http://127.0.0.1:{port}/")
+    except httpx.HTTPError:
+        return False
+    return r.status_code == 200 and r.text.strip() == "OK"
+
+
 @dataclass(frozen=True)
 class VoiceConfig:
     url: str          # what the browser connects to
@@ -112,26 +123,30 @@ class VoiceChannel:
     gemini-live and no session warms the LLM."""
 
     def __init__(self, voice: VoiceConfig | None, *, probe=None, worker_port: int | None = None, livekit_probe=None,
+                 worker_probe=None,
                  gemini_available=None, gemini_only: bool = False):
         self.voice, self.probe, self.worker_port, self.livekit_probe = voice, probe, worker_port, livekit_probe
+        self.worker_probe = worker_probe
         self.gemini_available, self.gemini_only = gemini_available or gemini.available, gemini_only
         self.proxy = voice is not None and is_local(voice.server)  # a LiveKit server on this computer: its signal goes through this service too
 
     def check(self, config) -> None:
         """400 for a Gemini value that is not known, or a Gemini mode without key."""
-        why = gemini.check(config.voice_mode, config.gemini_model, config.gemini_voice, bool(config.gemini_personas))
+        why = gemini.check(config.voice_mode, config.gemini_model, config.gemini_voice, bool(config.gemini_personas),
+                           config.brain)
         if why:
             raise HTTPException(400, why)
-        if self.gemini_only and config.voice_mode != "gemini-live" and (config.voice_mode or config.stt_engine or config.tts_engine):
+        if self.gemini_only and config.voice_mode not in gemini.CLOUD_MODES and (config.voice_mode or config.stt_engine or config.tts_engine):
             raise HTTPException(400, "This orb runs for Gemini Live only (scripts/dev.sh --gemini): choose Mode > "
                                      "Gemini Live, or restart scripts/dev.sh without --gemini for the orb pipeline.")
-        if config.voice_mode == "gemini-live" and not self.gemini_available():
-            raise HTTPException(400, f"Gemini Live needs {gemini.KEY} in the repo .env (a Gemini API key). "
+        if config.voice_mode in gemini.CLOUD_MODES and not self.gemini_available():
+            name = "Gemini Live" if config.voice_mode == "gemini-live" else "The voice core"
+            raise HTTPException(400, f"{name} needs {gemini.KEY} in the repo .env (a Gemini API key). "
                                      "Set it and restart scripts/dev.sh.")
 
     def warms(self, config: dict) -> bool:
         # a Gemini Live call never uses the LLM of the session: warming it would load gigabytes for nothing
-        return config.get("voice_mode") != "gemini-live" and not self.gemini_only
+        return config.get("voice_mode") not in gemini.CLOUD_MODES and not self.gemini_only
 
     async def status(self) -> dict | None:
         voice, probe = self.voice, self.probe
@@ -141,10 +156,18 @@ class VoiceChannel:
             server = self.livekit_probe(voice.server)
         else:
             server = probe(*host_port(voice.server)) if probe else unknown()
-        worker = probe("127.0.0.1", self.worker_port) if probe and self.worker_port else unknown()
+        worker = self.worker_check()
         livekit, worker = await asyncio.gather(server, worker)
         return {"url": voice.url, "dev": voice.dev, "local": voice.local, "proxy": self.proxy, "livekit": livekit,
                 "worker": worker}
+
+    def worker_check(self):
+        """Whether the voice worker can take a call: its health page when known, else its port, else unchecked."""
+        if not self.worker_port:
+            return unknown()
+        if self.worker_probe:
+            return self.worker_probe(self.worker_port)
+        return self.probe("127.0.0.1", self.worker_port) if self.probe else unknown()
 
     def models(self) -> dict:
         return {"available": self.gemini_available(), "only": self.gemini_only, "models": gemini.MODELS, "default_model": gemini.DEFAULT_MODEL,
@@ -173,6 +196,9 @@ class VoiceChannel:
             if self.voice is None:
                 raise HTTPException(503, "Voice is off: set LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET.")
             s = session_or_404(body.session_id)
+            if await self.worker_check() is False:  # refuse at once: the call would wait 15 s for no agent
+                raise HTTPException(503, {"code": "worker_down",
+                                          "message": "The voice worker is not running. Start it with make dev-gemini."})
             identity = "user-" + secrets.token_hex(4)
             room = room_for(s.id)
             return {"url": self.voice.url, "room": room, "identity": identity, "token": self.voice.token(room, identity)}

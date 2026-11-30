@@ -10,32 +10,42 @@ extension KeyboardShortcuts.Name {
     nonisolated(unsafe) static let panel = Self("panel", default: .init(.space, modifiers: [.option, .shift]))
 }
 
-/// Owns the model and the app's surfaces: the island window, the menu bar item and the shortcuts.
+/// Owns the model and the app's surfaces: the notch, the menu bar item and the shortcuts.
 @MainActor
 final class Shell {
     let model: AppModel
-    let island: IslandWindow
+    let notch: NotchWindow
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     var companion: CompanionOverlay?
     var optionTap: OptionTap?
     var windows: [String: NSWindow] = [:]
 
     init() {
-        island = IslandWindow()
+        var panel: NSPanel?
         let screen = MacScreen(api: { AgentClient(base: Settings.load().serviceBase) },
-                               excluded: { [panel = island.panel] in [panel.frame] })
-        model = AppModel(transport: LiveKitTransport(), screen: screen)
-        island.show(IslandRoot(model: model, island: island, actions: PanelActions(
-            openSettings: { [weak self] in self?.showSettings() },
-            allowScreen: { Self.openPrivacy("Privacy_ScreenCapture") })))
+                               excluded: { MainActor.assumeIsolated { panel.map { [$0.frame] } ?? [] } })
+        let demo = CardDemo.wanted ? DemoVoice() : nil
+        model = demo.map { CardDemo.model(screen: screen, voice: $0) } ?? AppModel(transport: LiveKitTransport(), screen: screen,
+                                                                                         announce: { FailureVoice.shared.say($0) })
+        notch = NotchWindow(model: model)
+        panel = notch.panel
+        notch.show(NotchActions(
+            send: { [weak notch] in notch?.send($0) },
+            allowScreen: { Self.openPrivacy("Privacy_ScreenCapture") },
+            openInspector: { [weak self] in self?.showInspector() },
+            shortcut: { [weak self] in
+                AnyView(ShortcutRecorder(name: .talk) { self?.model.talkShortcut = $0 })
+            }))
         model.talkShortcut = Self.label(KeyboardShortcuts.getShortcut(for: .talk))
         companion = CompanionOverlay(model: model)
         optionTap = OptionTap(model: model)
         setUpStatusItem()
         KeyboardShortcuts.onKeyDown(for: .talk) { [weak self] in self?.model.talkDown() }
         KeyboardShortcuts.onKeyUp(for: .talk) { [weak self] in self?.model.talkUp() }
-        KeyboardShortcuts.onKeyDown(for: .panel) { [weak self] in self?.island.expanded.toggle() }
+        KeyboardShortcuts.onKeyDown(for: .panel) { [weak self] in self?.notch.toggleSettings() }
         model.refresh()
+        if DrawDemo.wanted { Task { await DrawDemo.run(on: screen) } }
+        if let demo { Task { [model] in await CardDemo.run(model, demo) } }
     }
 
     /// "⌥ Space" rather than the menu glyph for the space bar.
@@ -58,7 +68,6 @@ final class Shell {
         statusItem.button?.image = image
         statusItem.button?.setAccessibilityLabel("orb")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Open orb", action: #selector(IslandWindow.toggle), keyEquivalent: "").target = island
         menu.addItem(withTitle: "Inspector", action: #selector(showInspector), keyEquivalent: "i").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
@@ -67,9 +76,7 @@ final class Shell {
     }
 
     @objc func showSettings() {
-        show("settings", title: "orb Settings", SettingsView(model: model) {
-            ShortcutRecorder(name: .talk) { [weak self] in self?.model.talkShortcut = $0 }
-        })
+        notch.send(.openSettings(.general))
     }
 
     @objc func showInspector() {
@@ -78,7 +85,7 @@ final class Shell {
 
     /// One window per id: shown again if it exists, made once otherwise.
     func show<V: View>(_ id: String, title: String, _ view: V) {
-        island.expanded = false
+        notch.send(.closeSettings)
         NSApp.activate()
         if let window = windows[id] {
             window.makeKeyAndOrderFront(nil)
@@ -88,7 +95,7 @@ final class Shell {
         window.title = title
         window.isReleasedWhenClosed = false
         window.center()
-        if let screen = window.screen ?? NSScreen.main {  // below the island, which covers the top of the screen
+        if let screen = window.screen ?? NSScreen.main {  // below the notch, which can cover the top of the screen
             window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: min(window.frame.maxY, screen.visibleFrame.maxY - 90)))
         }
         window.makeKeyAndOrderFront(nil)
@@ -97,17 +104,5 @@ final class Shell {
 
     static func openPrivacy(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
-    }
-}
-
-/// The island's SwiftUI root: it binds the window's expanded state.
-struct IslandRoot: View {
-    let model: AppModel
-    @ObservedObject var island: IslandWindow
-    let actions: PanelActions
-
-    var body: some View {
-        IslandView(model: model, expanded: $island.expanded, actions: actions)
-            .onChange(of: island.expanded) { _, open in if open { model.refresh() } }
     }
 }

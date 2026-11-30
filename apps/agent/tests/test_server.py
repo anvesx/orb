@@ -142,7 +142,7 @@ def test_voice_config_rules(monkeypatch):
 def test_session_config_holds_the_speech_models_that_the_worker_reads(tmp_path):
     base = DiscussionAgent(ScriptedReader([]), FakeLLM(), load_source=lambda url: {"url": url, "error": "offline"})
     c = local(create_app(SessionStore({"discussion": base}, save_dir=tmp_path), None))
-    assert set(c.get("/v1/models").json()) == {"gemini"}
+    assert set(c.get("/v1/models").json()) == {"gemini", "capabilities"}
     cfg = {"stt_engine": "parakeet", "tts_engine": "kokoro", "tts_voice": "hf_alpha", "tts_lang": "hi"}
     s = c.post("/v1/sessions", json={"topic": "Bench", "config": cfg}).json()
     assert s["config"] == cfg and c.get(f"/v1/sessions/{s['id']}").json()["config"] == cfg
@@ -386,8 +386,20 @@ def test_a_gemini_session_never_warms_the_llm_and_an_orb_session_does(tmp_path):
     assert llm.warmed == 1
 
 
+def test_a_cascade_session_is_a_cloud_call_too(tmp_path):
+    """The voice core (docs/design/voice-core.md): Gemini ears and mouth, the Claude brain; no local model loads."""
+    c, llm = gemini_app(tmp_path)
+    cfg = {"voice_mode": "cascade", "brain": "gemini-3.5-flash-lite"}
+    s = c.post("/v1/sessions", json={"topic": "Open discussion", "config": cfg}).json()
+    c.get(f"/v1/sessions/{s['id']}")
+    assert s["config"] == cfg and llm.warmed == 0
+    r = gemini_app(tmp_path, key=False)[0].post("/v1/sessions", json={"topic": "T", "config": {"voice_mode": "cascade"}})
+    assert r.status_code == 400 and "GOOGLE_API_KEY" in r.json()["error"]
+
+
 @pytest.mark.parametrize("cfg, why", [
     ({"voice_mode": "telepathy"}, "voice_mode must be one of"),
+    ({"voice_mode": "cascade", "brain": "gpt-9"}, "brain must be one of"),
     ({"voice_mode": "gemini-live", "gemini_model": "gemini-1.0-pro"}, "gemini_model must be one of"),
     ({"voice_mode": "gemini-live", "gemini_voice": "Siri"}, "is not a Gemini voice"),
     ({"voice_mode": "gemini-live", "gemini_model": "gemini-3.8-live-extended-thinking", "gemini_personas": True},
@@ -448,6 +460,7 @@ def test_gemini_only_refuses_an_orb_voice_session_and_never_warms(tmp_path):
     assert r.status_code == 400 and "Gemini Live only" in r.json()["error"]
     sid = c.post("/v1/sessions", json={"topic": "T"}).json()["id"]  # a session with no config (the worker's PUT)
     assert c.put(f"/v1/sessions/{sid}/config", json={"voice_mode": "gemini-live"}).status_code == 200
+    assert c.put(f"/v1/sessions/{sid}/config", json={"voice_mode": "cascade"}).status_code == 200
     c.get("/v1/sessions")
     assert llm.warmed == 0
 
@@ -529,3 +542,35 @@ def test_files_with_a_path_an_unknown_kind_or_too_much_text_are_refused(tmp_path
     assert post([{**FILES[0], "kind": "movie"}]).status_code == 422
     assert post([{**FILES[0], "text": "x" * 150_001}]).status_code == 422
     assert post([{**FILES[0], "text": "x" * 150_000}] * 4).status_code == 400
+
+
+def test_a_worker_that_is_not_ready_is_down_and_gets_no_call(tmp_path):
+    """A TCP probe said yes to a worker whose port was open but that could not serve (its LiveKit connection failed);
+    the call then waited 15 s for an agent that never came (2026-11-29). The worker's health page decides now, and
+    the token is refused at once with worker_down."""
+    dev = VoiceConfig("ws://127.0.0.1:7880", "devkey", "secret", dev=True)
+    ready = {"ok": False}
+
+    async def worker_probe(port):
+        return ready["ok"]
+
+    store = SessionStore({"discussion": DiscussionAgent(ScriptedReader([]), FakeLLM())})
+    c = local(create_app(store, dev, probe=probe_of({("127.0.0.1", 7880), ("127.0.0.1", 8081)}), worker_port=8081,
+                         worker_probe=worker_probe))
+    sid = c.post("/v1/sessions", json={"topic": "T"}).json()["id"]
+    assert c.get("/v1/voice/status").json()["worker"] is False  # the port is open, the worker is not ready
+    refused = c.post("/v1/voice/token", json={"session_id": sid})
+    assert refused.status_code == 503 and refused.json()["code"] == "worker_down"
+    assert "voice worker is not running" in refused.json()["error"]  # the text the app shows today
+    ready["ok"] = True
+    assert c.get("/v1/voice/status").json()["worker"] is True
+    assert c.post("/v1/voice/token", json={"session_id": sid}).status_code == 200
+
+
+def test_the_worker_is_ready_only_when_its_health_page_says_ok():
+    from orb_agent.voice import worker_ready
+
+    async def go():
+        return await worker_ready(1, timeout=0.2)  # nothing listens on port 1
+
+    assert asyncio.run(go()) is False

@@ -65,6 +65,17 @@ public actor LiveKitTransport: VoiceTransport {
         }
     }
 
+    public func tellAgent(_ method: String, _ payload: String) async {
+        guard let room, let agent = room.remoteParticipants.values.first(where: \.isAgent), let id = agent.identity else {
+            return
+        }
+        do {
+            _ = try await room.localParticipant.performRpc(destinationIdentity: id, method: method, payload: payload)
+        } catch {
+            trace.debug("RPC \(method, privacy: .public) to the agent: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     /// A screen-share track fed by the app's own frames (mac-screen.md section 3): about 1 frame/s, no simulcast.
     public func startScreen() async -> ScreenSink? {
         guard let room, screen == nil else { return nil }
@@ -133,7 +144,7 @@ final class RoomObserver: RoomDelegate, Sendable {
     func room(_ room: Room, participantDidConnect participant: RemoteParticipant) { seen(participant) }
 
     func room(_ room: Room, participantDidDisconnect participant: RemoteParticipant) {
-        if participant.isAgent { events.yield(.agentState(.idle)) }
+        if participant.isAgent { events.yield(.agentLeft) }  // not "idle": the call can't hear any more
     }
 
     func room(_ room: Room, participant: Participant, didUpdateAttributes attributes: [String: String]) {

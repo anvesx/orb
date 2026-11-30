@@ -16,6 +16,8 @@ public enum AgentState: String, Sendable {
 
 public enum VoiceEvent: Sendable {
     case agentJoined
+    /// The agent's participant left the room (its process ended, or crashed).
+    case agentLeft
     case agentState(AgentState)
     case youSpeaking(Bool)
     /// Your words: each update holds the whole text of the segment so far.
@@ -35,7 +37,14 @@ public protocol VoiceTransport: AnyObject, Sendable {
     func setMicrophone(_ on: Bool) async throws
     /// Answers the agent's RPC `method` with `handler` (payload in, answer out) for the rest of the call.
     func serve(_ method: String, _ handler: @escaping @Sendable (String) async -> String) async
+    /// Calls `method` on the voice agent in the room; a worker without it answers an error, which is only logged.
+    func tellAgent(_ method: String, _ payload: String) async
     /// Publishes the call's screen track; nil when it could not.
     func startScreen() async -> ScreenSink?
     func disconnect() async
+}
+
+extension VoiceTransport {
+    /// Transports with no agent to tell (the card demo, the gallery) say nothing.
+    public func tellAgent(_ method: String, _ payload: String) async {}
 }
