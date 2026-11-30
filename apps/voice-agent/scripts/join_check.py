@@ -84,6 +84,7 @@ class Call:
         self.states: list[tuple[float, str]] = []
         self.ops: list[tuple[float, str]] = []
         self.bench: list[dict] = []
+        self.said: list[str] = []
         self.joined = asyncio.Event()
         self.gone = asyncio.Event()
 
@@ -123,10 +124,71 @@ def play_the_app(room: rtc.Room, call: Call) -> None:
     room.local_participant.register_rpc_method("orb.canvas", canvas)
 
 
+PRIVATE = (".ssh", ".env", "whatsapp", "library/messages")
+
+
+def play_the_files(room: rtc.Room, call: Call, root: Path) -> None:
+    """Answers the worker's file RPCs (contracts/file-ops.json) from `root`, as the app would, so a call can be driven
+    without the Mac app: a stand-in for what Gemini asks and says. The app's own rules are tested in Swift
+    (FilesTests)."""
+    def path(p: str) -> Path:
+        p = p.replace("~", str(root), 1) if p.startswith("~") else p
+        return Path(p if p.startswith("/") else root / p).resolve()
+
+    def refuse(code: str, sentence: str) -> str:
+        return json.dumps({"error": sentence, "code": code})
+
+    def entry(p: Path) -> dict:
+        return {"path": str(p), "kind": "folder" if p.is_dir() else "file", **({} if p.is_dir() else {"bytes": p.stat().st_size})}
+
+    def files(data: rtc.RpcInvocationData) -> str:
+        req = json.loads(data.payload)
+        op, where = req.get("op"), req.get("path") or req.get("under") or ""
+        call.ops.append((time.perf_counter(), f"files.{op}"))
+        print(f"file op {op!r} {where or req.get('query')!r}")
+        target = path(where) if where else root
+        if any(k in str(target).lower() for k in PRIVATE):
+            return refuse("private", "That's private: orb never reads it.")
+        if op == "read":
+            if not target.is_file():
+                return refuse("missing", "There's no file or folder at that path.")
+            lines = target.read_text().splitlines()
+            start = max(1, req.get("from_line", 1))
+            chunk = lines[start - 1:start - 1 + req.get("lines", 400)]
+            return json.dumps({"path": str(target), "from_line": start, "to_line": start + len(chunk) - 1,
+                               "total_lines": len(lines), "text": "\n".join(f"{start + i}| {t}" for i, t in enumerate(chunk))})
+        if op == "list":
+            if not target.is_dir():
+                return refuse("missing", "There's no file or folder at that path.")
+            return json.dumps({"path": str(target), "more": 0, "entries": [
+                entry(p) for p in sorted(target.iterdir()) if not any(k in str(p).lower() for k in PRIVATE)]})
+        q = req.get("query", "").lower()
+        hits = [p for p in sorted(target.rglob("*")) if not any(k in str(p).lower() for k in PRIVATE)
+                and (q in p.name.lower() if req.get("by") != "content" else p.is_file() and q in p.read_text().lower())]
+        return json.dumps({"query": q, "matches": [entry(p) for p in hits[:30]], "cut": False})
+
+    room.local_participant.register_rpc_method("orb.files", files)
+
+
+def print_what_orb_says(room: rtc.Room, call: Call) -> None:
+    """orb's words, from LiveKit's transcription stream."""
+    async def read(reader, who: str) -> None:
+        try:
+            text = await reader.read_all()
+        except rtc.data_stream.StreamError:  # the call ended mid-sentence
+            return
+        if call.agent is not None and who == call.agent.identity and text.strip():
+            call.said.append(text)
+            print(f"orb said: {text.strip()!r}")
+
+    room.register_text_stream_handler("lk.transcription", lambda reader, who: asyncio.create_task(read(reader, who)))
+
+
 async def check(agent_url: str, mode: str, timeout: float, say: list[str] = (), screen: bool = False, tool: str = "",
                 max_silence: float = 3.0, fault: str = "", expect_failure: str = "", personas: bool = False, search: bool = False,
-                video: bool = False) -> int:
-    config = {"voice_mode": mode, "gemini_screen": screen, "gemini_personas": personas, "gemini_search": search}
+                video: bool = False, files: str = "") -> int:
+    config = {"voice_mode": mode, "gemini_screen": screen, "gemini_personas": personas, "gemini_search": search,
+              **({"files": True} if files else {})}
     async with httpx.AsyncClient(base_url=agent_url, timeout=15) as http:
         sid = (await http.post("/v1/sessions", json={"topic": "Open discussion", "config": config})).json()["id"]
         t = (await http.post("/v1/voice/token", json={"session_id": sid})).json()
@@ -150,6 +212,9 @@ async def check(agent_url: str, mode: str, timeout: float, say: list[str] = (), 
     await room.connect(t["url"], t["token"])
     if screen:
         play_the_app(room, call)
+    if files:
+        play_the_files(room, call, Path(files).expanduser().resolve())
+    print_what_orb_says(room, call)
     sharing = None
     if fault:  # until the agent is in: data is not kept for a late joiner
         async def name_the_fault():
@@ -194,10 +259,12 @@ async def check(agent_url: str, mode: str, timeout: float, say: list[str] = (), 
                 print(f"FAIL: orb did not speak within 15 s of the release (state {call.state!r})")
                 return 1
             print(f"orb spoke {time.perf_counter() - released:.2f} s after the release")
-            spoke = time.perf_counter()
-            while call.state == "speaking" and time.perf_counter() - spoke < 30:  # the whole reply, and its usage
+            spoke = quiet = time.perf_counter()
+            # the whole reply, and its usage: "Let me look", a tool, then the answer is one reply in two parts
+            while time.perf_counter() - spoke < 45 and time.perf_counter() - quiet < (3.0 if files else 1.0):
+                if call.state != "listening":  # speaking, or thinking while a tool runs
+                    quiet = time.perf_counter()
                 await asyncio.sleep(0.1)
-            await asyncio.sleep(1.0)
         await asyncio.sleep(2)
         if call.agent.identity not in room.remote_participants:
             print("FAIL: the agent left the room")
@@ -278,9 +345,10 @@ def main() -> None:
     p.add_argument("--personas", action="store_true", help="Gemini Live asks for orb's persona note each turn")
     p.add_argument("--search", action="store_true", help="Gemini Live may search Google")
     p.add_argument("--video", action="store_true", help="share a still screen track, as the app does (needs --screen)")
+    p.add_argument("--files", default="", help="turn the file tools on; this script answers them from this folder")
     a = p.parse_args()
     sys.exit(asyncio.run(check(a.agent, a.mode, a.timeout, a.say, a.screen or bool(a.expect_tool) or a.video,
-                               a.expect_tool, a.max_silence, a.fault, a.expect_failure, a.personas, a.search, a.video)))
+                               a.expect_tool, a.max_silence, a.fault, a.expect_failure, a.personas, a.search, a.video, a.files)))
 
 
 if __name__ == "__main__":

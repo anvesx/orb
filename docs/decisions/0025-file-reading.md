@@ -1,6 +1,6 @@
 # 0025 · orb reads the person's files, read-only, through the app
 
-Date: 2026-11-30 · Status: proposed
+Date: 2026-11-30 · Status: accepted
 
 ## Decision
 - **Three read-only tools:** Gemini Live gets `find_files`, `list_folder` and `read_file` (design:
